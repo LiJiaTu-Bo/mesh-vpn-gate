@@ -1,0 +1,43 @@
+# OS / Editor / Local tools
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+GEMINI.md
+
+# Environment variables & certificates/keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+
+# Databases & runtime data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+server/data/
+
+# Node / frontend build artifacts
+node_modules/
+dist/
+dist-ssr/
+*.local
+.vite/
+
+# Rust / Tauri build artifacts
+desktop/src-tauri/target/
+
+# Go build artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out

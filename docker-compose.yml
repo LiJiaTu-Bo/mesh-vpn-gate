@@ -1,0 +1,41 @@
+services:
+  server:
+    build: ./server
+    container_name: vpn-manage-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"     # REST API
+      - "10800:10800"   # 统一鉴权转发网关 (HTTP CONNECT / SOCKS5)
+    environment:
+      API_ADDR: ":8080"
+      GATEWAY_ADDR: ":10800"
+      GATEWAY_PORT: "10800"
+      PUBLIC_HOST: "${PUBLIC_HOST:-127.0.0.1}"
+      DB_DRIVER: "sqlite"
+      DB_DSN: "/app/data/vpn-manage.db"
+      DOCKER_NETWORK: "vpn-mesh"
+      DEFAULT_ADMIN_USER: "${DEFAULT_ADMIN_USER:-admin}"
+      DEFAULT_ADMIN_PASS: "${DEFAULT_ADMIN_PASS:-Admin@123456}"
+      JWT_SECRET: "${JWT_SECRET:-change-me-in-production-jwt-secret}"
+      ENCRYPTION_KEY_HEX: "${ENCRYPTION_KEY_HEX:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/app/data
+    networks:
+      - vpn-mesh
+
+  web:
+    build: ./web
+    container_name: vpn-manage-web
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "5173:80"       # Web 管理员控制台
+    networks:
+      - vpn-mesh
+
+networks:
+  vpn-mesh:
+    name: vpn-mesh
+    driver: bridge
