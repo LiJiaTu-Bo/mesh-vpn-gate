@@ -178,22 +178,7 @@ type clashConfigReq struct {
 	SessionToken string `json:"session_token" binding:"required"`
 }
 
-func (s *Server) HandleGenerateClashConfig(c *gin.Context) {
-	user := c.MustGet("user").(*model.User)
-	var req clashConfigReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误"})
-		return
-	}
-
-	var nodes []model.VPNNode
-	query := s.db.Where("vpn_nodes.id IN ?", req.VPNNodeIDs)
-	if user.Role != model.RoleAdmin {
-		query = query.Joins("JOIN user_vpn_permissions p ON p.vpn_node_id = vpn_nodes.id").
-			Where("p.user_id = ? AND (p.expires_at IS NULL OR p.expires_at > ?)", user.ID, time.Now())
-	}
-	query.Find(&nodes)
-
+func buildClashArtifacts(cfg *config.Config, username, sessionToken string, nodes []model.VPNNode) (vergeScript, yamlSnippet, fullYAML string) {
 	type clashProxy struct {
 		Name     string `json:"name"`
 		Type     string `json:"type"`
@@ -205,6 +190,7 @@ func (s *Server) HandleGenerateClashConfig(c *gin.Context) {
 	}
 
 	proxies := make([]clashProxy, 0, len(nodes))
+	proxyNames := make([]string, 0, len(nodes))
 	rules := make([]string, 0)
 	var yamlBuf strings.Builder
 	yamlBuf.WriteString("proxies:\n")
@@ -214,13 +200,14 @@ func (s *Server) HandleGenerateClashConfig(c *gin.Context) {
 		p := clashProxy{
 			Name:     proxyName,
 			Type:     "socks5",
-			Server:   s.cfg.PublicHost,
-			Port:     s.cfg.GatewayPort,
-			Username: user.Username,
-			Password: fmt.Sprintf("%s:%d", req.SessionToken, node.ID),
+			Server:   cfg.PublicHost,
+			Port:     cfg.GatewayPort,
+			Username: username,
+			Password: fmt.Sprintf("%s:%d", sessionToken, node.ID),
 			UDP:      false,
 		}
 		proxies = append(proxies, p)
+		proxyNames = append(proxyNames, proxyName)
 
 		yamlBuf.WriteString(fmt.Sprintf("  - name: %q\n", p.Name))
 		yamlBuf.WriteString("    type: socks5\n")
@@ -251,10 +238,27 @@ func (s *Server) HandleGenerateClashConfig(c *gin.Context) {
 		yamlBuf.WriteString(fmt.Sprintf("  - %s\n", r))
 	}
 
+	var fullBuf strings.Builder
+	fullBuf.WriteString("# MeshGate 自动生成的 Clash 订阅配置\n")
+	fullBuf.WriteString("mixed-port: 7890\n")
+	fullBuf.WriteString("allow-lan: false\n")
+	fullBuf.WriteString("mode: rule\n")
+	fullBuf.WriteString("log-level: info\n\n")
+	fullBuf.WriteString(yamlBuf.String())
+	fullBuf.WriteString("  - MATCH,DIRECT\n\n")
+	fullBuf.WriteString("proxy-groups:\n")
+	fullBuf.WriteString("  - name: \"MeshGate\"\n")
+	fullBuf.WriteString("    type: select\n")
+	fullBuf.WriteString("    proxies:\n")
+	for _, name := range proxyNames {
+		fullBuf.WriteString(fmt.Sprintf("      - %q\n", name))
+	}
+	fullBuf.WriteString("      - \"DIRECT\"\n")
+
 	proxiesJSON, _ := json.MarshalIndent(proxies, "  ", "  ")
 	rulesJSON, _ := json.MarshalIndent(rules, "  ", "  ")
-	vergeScript := fmt.Sprintf(`// VPN-MANAGE 自动生成的 Clash Verge 全局扩展脚本
-// 使用方式：在 Clash Verge -> 订阅 -> 全局扩展脚本 中粘贴保存，不影响原有机场配置
+	vergeScript = fmt.Sprintf(`// MeshGate 自动生成的 Clash Verge 全局扩展脚本
+// 使用方式：在 Clash Verge -> 订阅 -> 全局扩展脚本 中粘贴保存（或通过桌面端一键写入），不影响原有机场配置
 function main(config) {
   const vpnProxies = %s;
   const vpnRules = %s;
@@ -271,11 +275,105 @@ function main(config) {
 }
 `, string(proxiesJSON), string(rulesJSON))
 
+	return vergeScript, yamlBuf.String(), fullBuf.String()
+}
+
+func (s *Server) HandleGenerateClashConfig(c *gin.Context) {
+	user := c.MustGet("user").(*model.User)
+	var req clashConfigReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误"})
+		return
+	}
+
+	var nodes []model.VPNNode
+	query := s.db.Where("vpn_nodes.id IN ?", req.VPNNodeIDs)
+	if user.Role != model.RoleAdmin {
+		query = query.Joins("JOIN user_vpn_permissions p ON p.vpn_node_id = vpn_nodes.id").
+			Where("p.user_id = ? AND (p.expires_at IS NULL OR p.expires_at > ?)", user.ID, time.Now())
+	}
+	query.Find(&nodes)
+
+	vergeScript, yamlSnippet, fullYAML := buildClashArtifacts(s.cfg, user.Username, req.SessionToken, nodes)
+
+	scheme := "http"
+	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	idParts := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		idParts = append(idParts, strconv.Itoa(int(n.ID)))
+	}
+	subURL := fmt.Sprintf("%s://%s/api/v1/sub/clash?token=%s", scheme, c.Request.Host, req.SessionToken)
+	if len(idParts) > 0 {
+		subURL += "&nodes=" + strings.Join(idParts, ",")
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"matched_nodes": len(nodes),
 		"verge_script":  vergeScript,
-		"yaml_snippet":  yamlBuf.String(),
+		"yaml_snippet":  yamlSnippet,
+		"full_yaml":     fullYAML,
+		"subscribe_url": subURL,
 	})
+}
+
+func (s *Server) HandleClashSubscription(c *gin.Context) {
+	rawToken := strings.TrimSpace(c.Query("token"))
+	if rawToken == "" {
+		c.String(http.StatusUnauthorized, "missing token")
+		return
+	}
+
+	var sess model.ClientSession
+	if err := s.db.Where("token_hash = ? AND revoked_at IS NULL AND expires_at > ?", crypto.SHA256Hex(rawToken), time.Now()).
+		First(&sess).Error; err != nil {
+		c.String(http.StatusUnauthorized, "invalid or expired session token")
+		return
+	}
+
+	var user model.User
+	if err := s.db.First(&user, sess.UserID).Error; err != nil || user.Status != model.UserStatusActive {
+		c.String(http.StatusUnauthorized, "user inactive")
+		return
+	}
+
+	nodeParam := strings.TrimSpace(c.Query("nodes"))
+	var requestedIDs []uint
+	if nodeParam != "" {
+		for _, part := range strings.Split(nodeParam, ",") {
+			if id, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && id > 0 {
+				requestedIDs = append(requestedIDs, uint(id))
+			}
+		}
+	}
+
+	baseQuery := func() *gorm.DB {
+		q := s.db.Model(&model.VPNNode{})
+		if user.Role != model.RoleAdmin {
+			q = q.Joins("JOIN user_vpn_permissions p ON p.vpn_node_id = vpn_nodes.id").
+				Where("p.user_id = ? AND (p.expires_at IS NULL OR p.expires_at > ?)", user.ID, time.Now())
+		}
+		if len(requestedIDs) > 0 {
+			q = q.Where("vpn_nodes.id IN ?", requestedIDs)
+		}
+		return q
+	}
+
+	var nodes []model.VPNNode
+	if len(requestedIDs) > 0 {
+		baseQuery().Order("vpn_nodes.id asc").Find(&nodes)
+	} else {
+		baseQuery().Where("vpn_nodes.status = ?", model.NodeStatusConnected).Order("vpn_nodes.id asc").Find(&nodes)
+		if len(nodes) == 0 {
+			baseQuery().Order("vpn_nodes.id asc").Find(&nodes)
+		}
+	}
+
+	_, _, fullYAML := buildClashArtifacts(s.cfg, user.Username, rawToken, nodes)
+	c.Header("Content-Disposition", `attachment; filename="MeshGate.yaml"`)
+	c.Header("profile-update-interval", "24")
+	c.Data(http.StatusOK, "text/yaml; charset=utf-8", []byte(fullYAML))
 }
 
 // ---------- Admin: Users & Permissions ----------

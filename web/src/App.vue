@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, type AuditLog, type User, type VPNNode } from './api'
 
 const currentUser = ref<User | null>(null)
 const activeTab = ref<'vpns' | 'users' | 'audits'>('vpns')
+const mobileNavOpen = ref(false)
 const theme = ref<'dark' | 'light'>(
   localStorage.getItem('vpn_manage_theme') === 'light' ? 'light' : 'dark'
 )
 const errorMsg = ref('')
 const toastMsg = ref('')
+const showLoginPassword = ref(false)
 
 function applyTheme(next: 'dark' | 'light') {
   theme.value = next
@@ -18,6 +20,11 @@ function applyTheme(next: 'dark' | 'light') {
 
 function toggleTheme() {
   applyTheme(theme.value === 'dark' ? 'light' : 'dark')
+}
+
+function switchTab(tab: 'vpns' | 'users' | 'audits') {
+  activeTab.value = tab
+  mobileNavOpen.value = false
 }
 
 // 搜索与筛选状态
@@ -37,11 +44,36 @@ const audits = ref<AuditLog[]>([])
 
 // 统计数据（全部来自真实接口数据）
 const onlineVPNCount = computed(() => vpns.value.filter((v) => v.status === 'connected').length)
+const onlineVPWRatio = computed(() =>
+  vpns.value.length === 0 ? 0 : Math.round((onlineVPNCount.value / vpns.value.length) * 100)
+)
 const activeUserCount = computed(() => users.value.filter((u) => u.status === 'active').length)
+const activeUserRatio = computed(() =>
+  users.value.length === 0 ? 0 : Math.round((activeUserCount.value / users.value.length) * 100)
+)
 const totalTrafficBytes = computed(() =>
   audits.value.reduce((acc, a) => acc + (a.bytes_up || 0) + (a.bytes_down || 0), 0)
 )
 const dialEventCount = computed(() => audits.value.filter((a) => a.event_type === 'dial').length)
+
+const headerMeta = computed(() => {
+  if (activeTab.value === 'vpns') {
+    return {
+      title: 'VPN 环境节点',
+      desc: '集中调度 Docker 容器与外置 VM Agent，统一管理分流规则与出口地址',
+    }
+  }
+  if (activeTab.value === 'users') {
+    return {
+      title: '成员与权限',
+      desc: '按项目维度精细分配访问授权，撤销权限后网关将即时断开活跃隧道',
+    }
+  }
+  return {
+    title: '审计日志',
+    desc: '追踪登录认证、代理转发目标与上下行中转流量，满足安全合规溯源',
+  }
+})
 
 const filteredVPNs = computed(() => {
   const q = vpnSearch.value.trim().toLowerCase()
@@ -129,6 +161,23 @@ const permSelectedIds = ref<number[]>([])
 const logModalTitle = ref('')
 const logModalContent = ref('')
 const showLogModal = ref(false)
+const logCopied = ref(false)
+
+// 键盘无障碍：ESC 关闭任意弹窗或抽屉
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (showLogModal.value) {
+    showLogModal.value = false
+  } else if (permModalUser.value) {
+    permModalUser.value = null
+  } else if (showCreateUser.value) {
+    showCreateUser.value = false
+  } else if (showCreateVPN.value) {
+    showCreateVPN.value = false
+  } else if (mobileNavOpen.value) {
+    mobileNavOpen.value = false
+  }
+}
 
 function notify(msg: string) {
   toastMsg.value = msg
@@ -140,6 +189,13 @@ function notify(msg: string) {
 function copyText(text: string, label = '已复制到剪贴板') {
   navigator.clipboard?.writeText(text)
   notify(label)
+}
+
+function copyLogContent() {
+  navigator.clipboard?.writeText(logModalContent.value)
+  logCopied.value = true
+  notify('已复制容器日志')
+  setTimeout(() => (logCopied.value = false), 2000)
 }
 
 async function handleLogin() {
@@ -267,6 +323,7 @@ async function removeVPN(node: VPNNode) {
 async function openLogs(node: VPNNode) {
   logModalTitle.value = `${node.name} 容器日志`
   logModalContent.value = '正在拉取日志...'
+  logCopied.value = false
   showLogModal.value = true
   try {
     const res = await api.getVPNLogs(node.id)
@@ -354,6 +411,23 @@ function driverLabel(driver: string): string {
   return map[driver] || driver
 }
 
+function driverBadgeTone(driver: string): string {
+  switch (driver) {
+    case 'openvpn':
+      return 'bg-amber-500/10 text-amber-500 border-amber-500/25'
+    case 'wireguard':
+      return 'bg-rose-500/10 text-rose-500 border-rose-500/25'
+    case 'openconnect':
+      return 'bg-sky-500/10 text-sky-500 border-sky-500/25'
+    case 'external_agent':
+      return 'bg-emerald-500/10 text-emerald-500 border-emerald-500/25'
+    case 'easyconnect':
+      return 'bg-teal-500/10 text-teal-500 border-teal-500/25'
+    default:
+      return 'bg-indigo-500/10 text-indigo-500 border-indigo-500/25'
+  }
+}
+
 function statusText(status: string): string {
   if (status === 'connected') return '已连接'
   if (status === 'stopped') return '已停止'
@@ -361,8 +435,24 @@ function statusText(status: string): string {
   return status
 }
 
+function auditBadgeClass(eventType: string): string {
+  if (eventType === 'dial') {
+    return 'bg-[var(--color-primary-subtle)] text-[var(--color-primary-text)] border-[var(--color-primary-border)]'
+  }
+  if (eventType === 'login') {
+    return 'bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)] border-[var(--color-accent-border)]'
+  }
+  return 'bg-[var(--color-warning-subtle)] text-[var(--color-warning-text)] border-[var(--color-warning-border)]'
+}
+
+function userInitial(u: User): string {
+  const label = (u.display_name || u.username || 'U').trim()
+  return label.slice(0, 1).toUpperCase()
+}
+
 onMounted(async () => {
   applyTheme(theme.value)
+  window.addEventListener('keydown', handleGlobalKeydown)
   if (localStorage.getItem('vpn_manage_jwt')) {
     try {
       const res = await api.me()
@@ -375,15 +465,19 @@ onMounted(async () => {
     }
   }
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+})
 </script>
 
 <template>
-  <!-- 登录页：瑞士极简双栏工程风 -->
-  <div v-if="!currentUser" class="min-h-screen flex items-center justify-center p-6 relative">
+  <!-- 登录页：双栏精密工程安全网关风 -->
+  <div v-if="!currentUser" class="min-h-screen flex ops-grid-bg relative">
     <button
       @click="toggleTheme"
       :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
-      class="btn-ghost fixed top-5 right-5 px-3 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer"
+      class="btn-ghost fixed top-5 right-5 z-20 px-3 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer bg-[var(--color-card)]/80 backdrop-blur"
     >
       <svg v-if="theme === 'dark'" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <circle cx="12" cy="12" r="4" />
@@ -394,84 +488,228 @@ onMounted(async () => {
       </svg>
       <span>{{ theme === 'dark' ? '浅色模式' : '深色模式' }}</span>
     </button>
-    <div class="w-full max-w-[400px] surface-panel p-8">
-      <div class="flex items-center gap-3 mb-6 pb-6 border-b border-[var(--color-border)]">
-        <div class="w-10 h-10 rounded-lg bg-[var(--color-primary)] border border-[var(--color-border-strong)] flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5 text-[var(--color-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z" />
+
+    <!-- 左侧品牌与安全能力展示区（桌面端） -->
+    <div class="hidden lg:flex lg:w-[48%] flex-col justify-between p-12 border-r border-[var(--color-border)] bg-[var(--color-sidebar)]/70 relative overflow-hidden">
+      <div class="flex items-center gap-3 relative z-10">
+        <div class="w-10 h-10 rounded-xl overflow-hidden shrink-0 shadow-sm ring-1 ring-white/10">
+          <svg class="w-full h-full" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <rect width="40" height="40" fill="#0B1120" />
+            <path d="M20 7.5L30.8 13.75V26.25L20 32.5L9.2 26.25V13.75L20 7.5Z" stroke="#38BDF8" stroke-width="2.2" stroke-linejoin="round" />
+            <path d="M20 12.2V20M20 20L13.4 23.9M20 20L26.6 23.9" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="round" opacity="0.88" />
+            <circle cx="20" cy="12" r="2.2" fill="#38BDF8" />
+            <circle cx="13.2" cy="24" r="2.2" fill="#38BDF8" />
+            <circle cx="26.8" cy="24" r="2.2" fill="#38BDF8" />
+            <circle cx="20" cy="20" r="3.4" fill="#10B981" stroke="#0B1120" stroke-width="1.2" />
           </svg>
         </div>
-        <div class="min-w-0">
-          <h1 class="text-lg font-semibold font-mono-code tracking-tight text-[var(--color-foreground)]">VPN-MANAGE</h1>
-          <p class="text-xs text-[var(--color-muted-foreground)]">多项目 VPN 中转运维控制台</p>
+        <div>
+          <div class="font-mono-code font-semibold text-base tracking-tight text-[var(--color-foreground)]">MeshGate</div>
+          <div class="text-xs text-[var(--color-muted-foreground)]">多项目 VPN 统一管控平台</div>
         </div>
       </div>
 
-      <div
-        v-if="errorMsg"
-        role="alert"
-        class="mb-4 px-3.5 py-2.5 rounded-lg bg-[var(--color-destructive-subtle)] border border-[var(--color-destructive-border)] text-[var(--color-destructive-text)] text-xs"
-      >
-        {{ errorMsg }}
+      <div class="space-y-8 relative z-10 max-w-md">
+        <div class="space-y-3">
+          <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)] text-xs font-medium">
+            <span class="w-1.5 h-1.5 rounded-full status-dot-live"></span>
+            <span>零冲突并发分流架构</span>
+          </div>
+          <h1 class="text-3xl font-semibold tracking-tight text-[var(--color-foreground)] leading-tight">
+            一次登录、按权分发、<br />多项目内网统一纳管
+          </h1>
+          <p class="text-sm text-[var(--color-muted-foreground)] leading-relaxed">
+            将 OpenVPN、WireGuard、OpenConnect 及深信服 aTrust 等异构客户端集中托管于服务端容器与外置 Agent，统一输出鉴权网关。
+          </p>
+        </div>
+
+        <div class="space-y-3">
+          <div class="surface-panel p-4 flex items-start gap-3.5">
+            <div class="w-9 h-9 rounded-lg bg-[var(--color-primary-subtle)] border border-[var(--color-primary-border)] flex items-center justify-center shrink-0">
+              <svg class="w-4 h-4 text-[var(--color-primary-text)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7" />
+              </svg>
+            </div>
+            <div>
+              <div class="text-sm font-medium text-[var(--color-foreground)]">单端口 HTTP / SOCKS5 网关</div>
+              <div class="text-xs text-[var(--color-muted-foreground)] mt-0.5">端口 :10800 兼容多协议客户端与 optional TLS 加密转发</div>
+            </div>
+          </div>
+
+          <div class="surface-panel p-4 flex items-start gap-3.5">
+            <div class="w-9 h-9 rounded-lg bg-[var(--color-accent-subtle)] border border-[var(--color-accent-border)] flex items-center justify-center shrink-0">
+              <svg class="w-4 h-4 text-[var(--color-accent-text)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+            </div>
+            <div>
+              <div class="text-sm font-medium text-[var(--color-foreground)]">RBAC 细粒度权限与即时踢线</div>
+              <div class="text-xs text-[var(--color-muted-foreground)] mt-0.5">撤销授权或账号登出后，网关立即切断对应活跃隧道</div>
+            </div>
+          </div>
+
+          <div class="surface-panel p-4 flex items-start gap-3.5">
+            <div class="w-9 h-9 rounded-lg bg-[var(--color-warning-subtle)] border border-[var(--color-warning-border)] flex items-center justify-center shrink-0">
+              <svg class="w-4 h-4 text-[var(--color-warning-text)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+            </div>
+            <div>
+              <div class="text-sm font-medium text-[var(--color-foreground)]">AES-256-GCM 加密与流量审计</div>
+              <div class="text-xs text-[var(--color-muted-foreground)] mt-0.5">所有 VPN 凭据加密落库，全量记录目标地址与字节流量</div>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <form @submit.prevent="handleLogin" class="space-y-4">
-        <div>
-          <label for="login-user" class="block text-xs font-medium text-[var(--color-muted-foreground)] mb-1.5">
-            管理员账号
-          </label>
-          <input
-            id="login-user"
-            v-model="loginForm.username"
-            required
-            autocomplete="username"
-            class="field-control w-full px-3 py-2 text-sm"
-          />
+      <div class="text-xs text-[var(--color-subtle-foreground)] font-mono-code relative z-10">
+        REST API :8080 · Gateway :10800 · Web Console
+      </div>
+    </div>
+
+    <!-- 右侧登录表单区 -->
+    <div class="flex-1 flex items-center justify-center p-6">
+      <div class="w-full max-w-[400px] surface-panel p-8 space-y-6">
+        <div class="flex items-center gap-3 lg:hidden pb-5 border-b border-[var(--color-border)]">
+          <div class="w-10 h-10 rounded-xl overflow-hidden shrink-0 shadow-sm ring-1 ring-white/10">
+            <svg class="w-full h-full" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <rect width="40" height="40" fill="#0B1120" />
+              <path d="M20 7.5L30.8 13.75V26.25L20 32.5L9.2 26.25V13.75L20 7.5Z" stroke="#38BDF8" stroke-width="2.2" stroke-linejoin="round" />
+              <path d="M20 12.2V20M20 20L13.4 23.9M20 20L26.6 23.9" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="round" opacity="0.88" />
+              <circle cx="20" cy="12" r="2.2" fill="#38BDF8" />
+              <circle cx="13.2" cy="24" r="2.2" fill="#38BDF8" />
+              <circle cx="26.8" cy="24" r="2.2" fill="#38BDF8" />
+              <circle cx="20" cy="20" r="3.4" fill="#10B981" stroke="#0B1120" stroke-width="1.2" />
+            </svg>
+          </div>
+          <div>
+            <div class="font-mono-code font-semibold text-base text-[var(--color-foreground)]">MeshGate</div>
+            <div class="text-xs text-[var(--color-muted-foreground)]">多项目 VPN 中转运维控制台</div>
+          </div>
         </div>
-        <div>
-          <label for="login-pass" class="block text-xs font-medium text-[var(--color-muted-foreground)] mb-1.5">
-            密码
-          </label>
-          <input
-            id="login-pass"
-            v-model="loginForm.password"
-            type="password"
-            required
-            autocomplete="current-password"
-            class="field-control w-full px-3 py-2 text-sm"
-          />
+
+        <div class="space-y-1">
+          <h2 class="text-xl font-semibold tracking-tight text-[var(--color-foreground)]">登录管理控制台</h2>
+          <p class="text-xs text-[var(--color-muted-foreground)]">仅限管理员账号访问，普通成员请使用桌面客户端</p>
         </div>
-        <button
-          type="submit"
-          :disabled="loginLoading"
-          class="btn-accent w-full py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-50"
+
+        <div
+          v-if="errorMsg"
+          role="alert"
+          class="px-3.5 py-2.5 rounded-lg bg-[var(--color-destructive-subtle)] border border-[var(--color-destructive-border)] text-[var(--color-destructive-text)] text-xs flex items-start gap-2"
         >
-          {{ loginLoading ? '正在验证...' : '登录控制台' }}
-        </button>
-      </form>
+          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+          </svg>
+          <span>{{ errorMsg }}</span>
+        </div>
+
+        <form @submit.prevent="handleLogin" class="space-y-4">
+          <div>
+            <label for="login-user" class="block text-xs font-medium text-[var(--color-muted-foreground)] mb-1.5">
+              管理员账号
+            </label>
+            <input
+              id="login-user"
+              v-model="loginForm.username"
+              required
+              autocomplete="username"
+              placeholder="请输入管理员用户名"
+              class="field-control w-full px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label for="login-pass" class="block text-xs font-medium text-[var(--color-muted-foreground)] mb-1.5">
+              密码
+            </label>
+            <div class="relative">
+              <input
+                id="login-pass"
+                v-model="loginForm.password"
+                :type="showLoginPassword ? 'text' : 'password'"
+                required
+                autocomplete="current-password"
+                placeholder="请输入密码"
+                class="field-control w-full pl-3.5 pr-10 py-2.5 text-sm"
+              />
+              <button
+                type="button"
+                @click="showLoginPassword = !showLoginPassword"
+                :aria-label="showLoginPassword ? '隐藏密码' : '显示密码'"
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] cursor-pointer"
+              >
+                <svg v-if="showLoginPassword" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" />
+                </svg>
+                <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <button
+            type="submit"
+            :disabled="loginLoading"
+            class="btn-primary w-full py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-50"
+          >
+            {{ loginLoading ? '正在验证身份...' : '登录控制台' }}
+          </button>
+        </form>
+      </div>
     </div>
   </div>
 
-  <!-- 主控制台：App Shell 侧边栏布局 -->
-  <div v-else class="min-h-screen flex">
-    <!-- 固定左侧导航栏 -->
-    <aside class="w-60 shrink-0 surface-sidebar flex flex-col justify-between p-4 sticky top-0 h-screen">
+  <!-- 主控制台：响应式 App Shell -->
+  <div v-else class="min-h-screen flex bg-[var(--color-background)]">
+    <!-- 移动端侧边栏遮罩 -->
+    <div
+      v-if="mobileNavOpen"
+      @click="mobileNavOpen = false"
+      class="fixed inset-0 bg-[var(--color-overlay)] z-40 lg:hidden"
+    ></div>
+
+    <!-- 左侧导航栏（桌面固定，移动端抽屉） -->
+    <aside
+      :class="mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
+      class="fixed lg:sticky top-0 left-0 z-50 w-64 shrink-0 surface-sidebar flex flex-col justify-between p-4 h-screen transition-transform duration-200"
+    >
       <div class="space-y-6">
-        <div class="flex items-center gap-2.5 px-2 pt-1">
-          <div class="w-8 h-8 rounded-lg bg-[var(--color-primary)] border border-[var(--color-border-strong)] flex items-center justify-center shrink-0">
-            <svg class="w-4 h-4 text-[var(--color-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z" />
+        <div class="flex items-center justify-between px-2 pt-1">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/10">
+              <svg class="w-full h-full" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                <rect width="40" height="40" fill="#0B1120" />
+                <path d="M20 7.5L30.8 13.75V26.25L20 32.5L9.2 26.25V13.75L20 7.5Z" stroke="#38BDF8" stroke-width="2.2" stroke-linejoin="round" />
+                <path d="M20 12.2V20M20 20L13.4 23.9M20 20L26.6 23.9" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="round" opacity="0.88" />
+                <circle cx="20" cy="12" r="2.2" fill="#38BDF8" />
+                <circle cx="13.2" cy="24" r="2.2" fill="#38BDF8" />
+                <circle cx="26.8" cy="24" r="2.2" fill="#38BDF8" />
+                <circle cx="20" cy="20" r="3.4" fill="#10B981" stroke="#0B1120" stroke-width="1.2" />
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <div class="font-mono-code font-semibold text-sm text-[var(--color-foreground)] truncate">MeshGate</div>
+              <div class="text-[11px] text-[var(--color-muted-foreground)]">运维管控台</div>
+            </div>
+          </div>
+          <button
+            @click="mobileNavOpen = false"
+            aria-label="关闭导航菜单"
+            class="lg:hidden btn-ghost p-1.5 cursor-pointer"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
-          </div>
-          <div class="min-w-0">
-            <div class="font-mono-code font-semibold text-sm text-[var(--color-foreground)] truncate">VPN-MANAGE</div>
-            <div class="text-[11px] text-[var(--color-muted-foreground)]">运维管控台</div>
-          </div>
+          </button>
         </div>
 
         <nav aria-label="主导航" class="space-y-1">
+          <div class="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--color-subtle-foreground)]">
+            控制台模块
+          </div>
           <button
-            @click="activeTab = 'vpns'"
+            @click="switchTab('vpns')"
             :class="activeTab === 'vpns' ? 'nav-item-active' : 'nav-item'"
             class="w-full px-3 py-2.5 text-xs font-medium flex items-center justify-between cursor-pointer"
           >
@@ -479,14 +717,15 @@ onMounted(async () => {
               <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                 <rect x="3" y="4" width="18" height="6" rx="1.5" />
                 <rect x="3" y="14" width="18" height="6" rx="1.5" />
+                <path stroke-linecap="round" d="M7 7h.01M7 17h.01" />
               </svg>
               <span>VPN 环境节点</span>
             </span>
-            <span class="font-mono-code text-[11px] opacity-80">{{ vpns.length }}</span>
+            <span class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[var(--color-card-subtle)] border border-[var(--color-border)]">{{ vpns.length }}</span>
           </button>
 
           <button
-            @click="activeTab = 'users'"
+            @click="switchTab('users')"
             :class="activeTab === 'users' ? 'nav-item-active' : 'nav-item'"
             class="w-full px-3 py-2.5 text-xs font-medium flex items-center justify-between cursor-pointer"
           >
@@ -498,11 +737,11 @@ onMounted(async () => {
               </svg>
               <span>成员与权限</span>
             </span>
-            <span class="font-mono-code text-[11px] opacity-80">{{ users.length }}</span>
+            <span class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[var(--color-card-subtle)] border border-[var(--color-border)]">{{ users.length }}</span>
           </button>
 
           <button
-            @click="activeTab = 'audits'"
+            @click="switchTab('audits')"
             :class="activeTab === 'audits' ? 'nav-item-active' : 'nav-item'"
             class="w-full px-3 py-2.5 text-xs font-medium flex items-center justify-between cursor-pointer"
           >
@@ -512,332 +751,544 @@ onMounted(async () => {
               </svg>
               <span>审计日志</span>
             </span>
-            <span class="font-mono-code text-[11px] opacity-80">{{ audits.length }}</span>
+            <span class="font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-[var(--color-card-subtle)] border border-[var(--color-border)]">{{ audits.length }}</span>
           </button>
         </nav>
       </div>
 
       <!-- 侧边栏底部账号区 -->
-      <div class="pt-4 border-t border-[var(--color-border)] space-y-2.5">
-        <div class="px-2">
-          <div class="text-xs font-medium text-[var(--color-foreground)] truncate">{{ currentUser.display_name || currentUser.username }}</div>
-          <div class="text-[11px] font-mono-code text-[var(--color-muted-foreground)] truncate">{{ currentUser.username }}</div>
+      <div class="pt-4 border-t border-[var(--color-border)] space-y-3">
+        <div class="flex items-center gap-2.5 px-2">
+          <div class="w-8 h-8 rounded-lg bg-[var(--color-primary-subtle)] border border-[var(--color-primary-border)] text-[var(--color-primary-text)] flex items-center justify-center font-semibold text-xs shrink-0">
+            {{ userInitial(currentUser) }}
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs font-medium text-[var(--color-foreground)] truncate">{{ currentUser.display_name || currentUser.username }}</div>
+            <div class="text-[11px] font-mono-code text-[var(--color-muted-foreground)] truncate">{{ currentUser.username }}</div>
+          </div>
         </div>
-        <button
-          @click="toggleTheme"
-          :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
-          class="btn-ghost w-full py-1.5 px-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-        >
-          <svg v-if="theme === 'dark'" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="12" cy="12" r="4" />
-            <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" />
-          </svg>
-          <svg v-else class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
-          </svg>
-          <span>{{ theme === 'dark' ? '切换浅色模式' : '切换深色模式' }}</span>
-        </button>
         <div class="grid grid-cols-2 gap-2">
-          <button @click="refreshAll" class="btn-ghost py-1.5 text-xs cursor-pointer">刷新</button>
-          <button @click="handleLogout" class="btn-danger-subtle py-1.5 text-xs cursor-pointer">退出</button>
+          <button @click="refreshAll" class="btn-ghost py-1.5 text-xs cursor-pointer">刷新数据</button>
+          <button @click="handleLogout" class="btn-danger-subtle py-1.5 text-xs cursor-pointer">退出登录</button>
         </div>
       </div>
     </aside>
 
     <!-- 主内容区 -->
-    <main class="flex-1 min-w-0">
-      <div class="max-w-6xl mx-auto px-6 py-6 space-y-5">
-        <!-- 紧凑 KPI 状态带 -->
-        <section aria-label="系统运行概览" class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div class="surface-panel px-4 py-3.5">
-            <div class="text-xs text-[var(--color-muted-foreground)]">在线通道</div>
-            <div class="mt-1.5 flex items-baseline gap-1.5">
-              <span class="text-2xl font-semibold font-mono-code text-[var(--color-accent)]">{{ onlineVPNCount }}</span>
-              <span class="text-xs font-mono-code text-[var(--color-muted-foreground)]">/ {{ vpns.length }}</span>
-            </div>
-          </div>
-          <div class="surface-panel px-4 py-3.5">
-            <div class="text-xs text-[var(--color-muted-foreground)]">正常成员</div>
-            <div class="mt-1.5 flex items-baseline gap-1.5">
-              <span class="text-2xl font-semibold font-mono-code text-[var(--color-foreground)]">{{ activeUserCount }}</span>
-              <span class="text-xs font-mono-code text-[var(--color-muted-foreground)]">/ {{ users.length }}</span>
-            </div>
-          </div>
-          <div class="surface-panel px-4 py-3.5">
-            <div class="text-xs text-[var(--color-muted-foreground)]">近期转发连接</div>
-            <div class="mt-1.5 text-2xl font-semibold font-mono-code text-[var(--color-foreground)]">{{ dialEventCount }}</div>
-          </div>
-          <div class="surface-panel px-4 py-3.5">
-            <div class="text-xs text-[var(--color-muted-foreground)]">累计中转流量</div>
-            <div class="mt-1.5 text-2xl font-semibold font-mono-code text-[var(--color-foreground)]">{{ formatBytes(totalTrafficBytes) }}</div>
-          </div>
-        </section>
-
-        <!-- 状态反馈条 -->
-        <div
-          v-if="toastMsg"
-          role="status"
-          class="px-4 py-2.5 rounded-lg bg-[var(--color-accent-subtle)] border border-[var(--color-accent-border)] text-[var(--color-accent-text)] text-xs"
-        >
-          {{ toastMsg }}
-        </div>
-        <div
-          v-if="errorMsg"
-          role="alert"
-          class="px-4 py-2.5 rounded-lg bg-[var(--color-destructive-subtle)] border border-[var(--color-destructive-border)] text-[var(--color-destructive-text)] text-xs flex justify-between items-center"
-        >
-          <span>{{ errorMsg }}</span>
-          <button @click="errorMsg = ''" class="underline cursor-pointer">关闭</button>
-        </div>
-        <div
-          v-if="createdAgentToken"
-          class="p-4 rounded-lg bg-[var(--color-warning-subtle)] border border-[var(--color-warning-border)] text-[var(--color-warning-text)] text-xs space-y-2"
-        >
-          <div class="flex items-center justify-between">
-            <span class="font-medium">外置 Agent Token（仅显示一次，请妥善保存）</span>
-            <button @click="createdAgentToken = ''" class="underline cursor-pointer">关闭提示</button>
-          </div>
-          <div class="flex items-center gap-2">
-            <code class="flex-1 px-3 py-2 rounded bg-[var(--color-background)] border border-[var(--color-border-strong)] font-mono-code text-[var(--color-warning-text)] select-all">
-              {{ createdAgentToken }}
-            </code>
-            <button @click="copyText(createdAgentToken, '已复制 Agent Token')" class="btn-primary px-3 py-2 text-xs cursor-pointer">
-              复制
-            </button>
+    <div class="flex-1 min-w-0 flex flex-col">
+      <!-- Sticky 顶部上下文栏 -->
+      <header class="sticky top-0 z-30 surface-header px-5 lg:px-8 py-3.5 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 min-w-0">
+          <button
+            @click="mobileNavOpen = true"
+            aria-label="打开导航菜单"
+            class="lg:hidden btn-ghost p-2 cursor-pointer shrink-0"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <div class="min-w-0">
+            <h1 class="text-base font-semibold text-[var(--color-foreground)] truncate">{{ headerMeta.title }}</h1>
+            <p class="hidden sm:block text-xs text-[var(--color-muted-foreground)] truncate">{{ headerMeta.desc }}</p>
           </div>
         </div>
 
-        <!-- 视图 1：VPN 环境节点 -->
-        <section v-if="activeTab === 'vpns'" class="space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-2.5 flex-1 min-w-[240px]">
-              <input
-                v-model="vpnSearch"
-                type="search"
-                aria-label="搜索 VPN 环境"
-                placeholder="搜索环境名称、项目代号或协议..."
-                class="field-control w-full max-w-xs px-3 py-2 text-xs"
-              />
-              <select v-model="vpnStatusFilter" aria-label="按状态筛选" class="field-control px-3 py-2 text-xs cursor-pointer">
-                <option value="all">全部状态</option>
-                <option value="connected">已连接</option>
-                <option value="stopped">已停止</option>
-              </select>
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)] text-xs font-medium whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full status-dot-live"></span>
+            <span class="font-mono-code">{{ onlineVPNCount }} / {{ vpns.length }}</span>
+            <span>在线</span>
+          </div>
+          <button
+            @click="refreshAll"
+            title="刷新全部数据"
+            aria-label="刷新全部数据"
+            class="btn-ghost p-2 cursor-pointer"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.6 15A7.5 7.5 0 0019 12M18.4 9A7.5 7.5 0 005 12" />
+            </svg>
+          </button>
+          <button
+            @click="toggleTheme"
+            :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
+            class="btn-ghost p-2 cursor-pointer"
+          >
+            <svg v-if="theme === 'dark'" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" />
+            </svg>
+            <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="flex-1 px-5 lg:px-8 py-6">
+        <div class="max-w-7xl mx-auto space-y-5">
+          <!-- Bento KPI 状态带 -->
+          <section aria-label="系统运行概览" class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div class="surface-panel p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-[var(--color-muted-foreground)]">在线通道</span>
+                <div class="w-8 h-8 rounded-lg bg-[var(--color-accent-subtle)] border border-[var(--color-accent-border)] flex items-center justify-center">
+                  <svg class="w-4 h-4 text-[var(--color-accent-text)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-baseline gap-1.5">
+                  <span class="text-2xl font-semibold font-mono-code text-[var(--color-accent-text)]">{{ onlineVPNCount }}</span>
+                  <span class="text-xs font-mono-code text-[var(--color-muted-foreground)]">/ {{ vpns.length }}</span>
+                </div>
+                <div class="mt-2 h-1.5 rounded-full bg-[var(--color-card-subtle)] overflow-hidden">
+                  <div class="h-full rounded-full bg-[var(--color-accent)] transition-all duration-300" :style="{ width: onlineVPWRatio + '%' }"></div>
+                </div>
+              </div>
             </div>
-            <button @click="showCreateVPN = true" class="btn-accent px-4 py-2 text-xs font-semibold cursor-pointer">
-              新增 VPN 环境
-            </button>
+
+            <div class="surface-panel p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-[var(--color-muted-foreground)]">正常成员</span>
+                <div class="w-8 h-8 rounded-lg bg-[var(--color-primary-subtle)] border border-[var(--color-primary-border)] flex items-center justify-center">
+                  <svg class="w-4 h-4 text-[var(--color-primary-text)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-baseline gap-1.5">
+                  <span class="text-2xl font-semibold font-mono-code text-[var(--color-foreground)]">{{ activeUserCount }}</span>
+                  <span class="text-xs font-mono-code text-[var(--color-muted-foreground)]">/ {{ users.length }}</span>
+                </div>
+                <div class="mt-2 h-1.5 rounded-full bg-[var(--color-card-subtle)] overflow-hidden">
+                  <div class="h-full rounded-full bg-[var(--color-primary)] transition-all duration-300" :style="{ width: activeUserRatio + '%' }"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="surface-panel p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-[var(--color-muted-foreground)]">近期转发连接</span>
+                <div class="w-8 h-8 rounded-lg bg-[var(--color-warning-subtle)] border border-[var(--color-warning-border)] flex items-center justify-center">
+                  <svg class="w-4 h-4 text-[var(--color-warning-text)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                  </svg>
+                </div>
+              </div>
+              <div>
+                <div class="text-2xl font-semibold font-mono-code text-[var(--color-foreground)]">{{ dialEventCount }}</div>
+                <div class="text-[11px] text-[var(--color-muted-foreground)] mt-1">最近 200 条审计记录中</div>
+              </div>
+            </div>
+
+            <div class="surface-panel p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-[var(--color-muted-foreground)]">累计中转流量</span>
+                <div class="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/25 flex items-center justify-center">
+                  <svg class="w-4 h-4 text-sky-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
+                  </svg>
+                </div>
+              </div>
+              <div>
+                <div class="text-2xl font-semibold font-mono-code text-[var(--color-foreground)]">{{ formatBytes(totalTrafficBytes) }}</div>
+                <div class="text-[11px] text-[var(--color-muted-foreground)] mt-1">上下行合计字节统计</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 状态反馈条 -->
+          <div
+            v-if="toastMsg"
+            role="status"
+            class="px-4 py-2.5 rounded-lg bg-[var(--color-accent-subtle)] border border-[var(--color-accent-border)] text-[var(--color-accent-text)] text-xs font-medium flex items-center gap-2"
+          >
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+            <span>{{ toastMsg }}</span>
+          </div>
+          <div
+            v-if="errorMsg"
+            role="alert"
+            class="px-4 py-2.5 rounded-lg bg-[var(--color-destructive-subtle)] border border-[var(--color-destructive-border)] text-[var(--color-destructive-text)] text-xs flex justify-between items-center gap-3"
+          >
+            <span>{{ errorMsg }}</span>
+            <button @click="errorMsg = ''" class="underline shrink-0 cursor-pointer">关闭</button>
+          </div>
+          <div
+            v-if="createdAgentToken"
+            class="p-4 rounded-xl bg-[var(--color-warning-subtle)] border border-[var(--color-warning-border)] text-[var(--color-warning-text)] text-xs space-y-2.5"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold">外置 Agent Token（仅显示一次，请立即保存）</span>
+              <button @click="createdAgentToken = ''" class="underline cursor-pointer">关闭提示</button>
+            </div>
+            <div class="flex items-center gap-2">
+              <code class="flex-1 px-3 py-2 rounded-lg bg-[var(--color-background)] border border-[var(--color-border-strong)] font-mono-code text-[var(--color-warning-text)] select-all truncate">
+                {{ createdAgentToken }}
+              </code>
+              <button @click="copyText(createdAgentToken, '已复制 Agent Token')" class="btn-primary px-3 py-2 text-xs shrink-0 cursor-pointer">
+                复制
+              </button>
+            </div>
           </div>
 
-          <div class="surface-panel overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-              <thead class="bg-[var(--color-muted)] border-b border-[var(--color-border)] text-xs text-[var(--color-muted-foreground)]">
-                <tr>
-                  <th class="px-4 py-3 font-medium">环境名称</th>
-                  <th class="px-4 py-3 font-medium">协议与运行方式</th>
-                  <th class="px-4 py-3 font-medium">状态</th>
-                  <th class="px-4 py-3 font-medium">接管网段与域名</th>
-                  <th class="px-4 py-3 font-medium">内部出口</th>
-                  <th class="px-4 py-3 font-medium text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-[var(--color-border)] text-xs">
-                <tr v-if="filteredVPNs.length === 0">
-                  <td colspan="6" class="px-4 py-12 text-center text-[var(--color-muted-foreground)]">
-                    暂无匹配的 VPN 环境，点击右上角「新增 VPN 环境」添加配置
-                  </td>
-                </tr>
-                <tr v-for="node in filteredVPNs" :key="node.id" class="row-hover">
-                  <td class="px-4 py-3.5 align-top">
-                    <div class="font-medium text-sm text-[var(--color-foreground)]">{{ node.name }}</div>
-                    <div v-if="node.project_code" class="font-mono-code text-[11px] text-[var(--color-muted-foreground)] mt-0.5">
-                      {{ node.project_code }}
-                    </div>
-                    <div v-if="node.last_error" class="text-[11px] text-[var(--color-destructive-text)] mt-1 max-w-xs truncate" :title="node.last_error">
-                      {{ node.last_error }}
-                    </div>
-                  </td>
-                  <td class="px-4 py-3.5 align-top">
-                    <div class="text-[var(--color-foreground)]">{{ driverLabel(node.driver_type) }}</div>
-                    <div class="text-[11px] text-[var(--color-muted-foreground)] mt-0.5">
-                      {{ node.runtime_mode === 'docker' ? 'Docker 隔离容器' : '外置虚拟机 Agent' }}
-                    </div>
-                  </td>
-                  <td class="px-4 py-3.5 align-top">
-                    <span
-                      :class="{
-                        'bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)] border-[var(--color-accent-border)]': node.status === 'connected',
-                        'bg-[var(--color-destructive-subtle)] text-[var(--color-destructive-text)] border-[var(--color-destructive-border)]': node.status === 'error',
-                        'bg-[var(--color-muted)] text-[var(--color-muted-foreground)] border-[var(--color-border-strong)]': node.status === 'stopped',
-                      }"
-                      class="inline-block px-2 py-0.5 rounded border text-[11px] font-medium"
-                    >
-                      {{ statusText(node.status) }}
-                    </span>
-                  </td>
-                  <td class="px-4 py-3.5 align-top">
-                    <div class="flex flex-wrap gap-1.5 max-w-xs">
+          <!-- 视图 1：VPN 环境节点 -->
+          <section v-if="activeTab === 'vpns'" class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+                <div class="relative w-full max-w-xs">
+                  <svg class="w-3.5 h-3.5 text-[var(--color-muted-foreground)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7" />
+                    <path stroke-linecap="round" d="M21 21l-4.35-4.35" />
+                  </svg>
+                  <input
+                    v-model="vpnSearch"
+                    type="search"
+                    aria-label="搜索 VPN 环境"
+                    placeholder="搜索名称、项目代号或协议..."
+                    class="field-control w-full pl-9 pr-3 py-2 text-xs"
+                  />
+                </div>
+                <div class="seg-track flex items-center gap-0.5 text-xs">
+                  <button
+                    @click="vpnStatusFilter = 'all'"
+                    :class="vpnStatusFilter === 'all' ? 'seg-item-active' : 'seg-item'"
+                    class="px-3 py-1 text-xs whitespace-nowrap cursor-pointer"
+                  >
+                    全部
+                  </button>
+                  <button
+                    @click="vpnStatusFilter = 'connected'"
+                    :class="vpnStatusFilter === 'connected' ? 'seg-item-active' : 'seg-item'"
+                    class="px-3 py-1 text-xs whitespace-nowrap cursor-pointer"
+                  >
+                    已连接
+                  </button>
+                  <button
+                    @click="vpnStatusFilter = 'stopped'"
+                    :class="vpnStatusFilter === 'stopped' ? 'seg-item-active' : 'seg-item'"
+                    class="px-3 py-1 text-xs whitespace-nowrap cursor-pointer"
+                  >
+                    已停止
+                  </button>
+                </div>
+              </div>
+              <button @click="showCreateVPN = true" class="btn-accent px-4 py-2 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>新增 VPN 环境</span>
+              </button>
+            </div>
+
+            <div class="surface-panel overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--color-card-subtle)] border-b border-[var(--color-border)] text-xs text-[var(--color-muted-foreground)]">
+                  <tr>
+                    <th class="px-4 py-3 font-medium">环境名称</th>
+                    <th class="px-4 py-3 font-medium">协议与运行方式</th>
+                    <th class="px-4 py-3 font-medium">状态</th>
+                    <th class="px-4 py-3 font-medium">接管网段与域名</th>
+                    <th class="px-4 py-3 font-medium">内部出口</th>
+                    <th class="px-4 py-3 font-medium text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--color-border)] text-xs">
+                  <tr v-if="filteredVPNs.length === 0">
+                    <td colspan="6" class="px-4 py-14 text-center text-[var(--color-muted-foreground)]">
+                      暂无匹配的 VPN 环境，点击右上角「新增 VPN 环境」添加配置
+                    </td>
+                  </tr>
+                  <tr v-for="node in filteredVPNs" :key="node.id" class="row-hover">
+                    <td class="px-4 py-3.5 align-top">
+                      <div class="flex items-start gap-3">
+                        <div :class="driverBadgeTone(node.driver_type)" class="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5">
+                          <svg v-if="node.driver_type === 'openconnect'" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                            <circle cx="12" cy="12" r="8" />
+                            <path d="M7.5 6.5c2 3.5 2 7.5 0 11M16.5 6.5c-2 3.5-2 7.5 0 11" />
+                          </svg>
+                          <svg v-else-if="node.driver_type === 'external_agent'" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 3.5v5.5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6.5L12 3z" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4" />
+                          </svg>
+                          <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                            <rect x="4" y="5" width="16" height="14" rx="3" />
+                            <path stroke-linecap="round" d="M8 12h8" />
+                          </svg>
+                        </div>
+                        <div class="min-w-0">
+                          <div class="font-semibold text-sm text-[var(--color-foreground)]">{{ node.name }}</div>
+                          <div v-if="node.project_code" class="font-mono-code text-[11px] text-[var(--color-muted-foreground)] mt-0.5">
+                            {{ node.project_code }}
+                          </div>
+                          <div v-if="node.last_error" class="text-[11px] text-[var(--color-destructive-text)] mt-1 max-w-xs truncate" :title="node.last_error">
+                            {{ node.last_error }}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="px-4 py-3.5 align-top whitespace-nowrap">
+                      <div class="font-medium text-[var(--color-foreground)]">{{ driverLabel(node.driver_type) }}</div>
+                      <div class="text-[11px] text-[var(--color-muted-foreground)] mt-0.5">
+                        {{ node.runtime_mode === 'docker' ? 'Docker 隔离容器' : '外置虚拟机 Agent' }}
+                      </div>
+                    </td>
+                    <td class="px-4 py-3.5 align-top whitespace-nowrap">
                       <span
-                        v-for="rule in parseRulesList(node.route_rules_json)"
-                        :key="rule"
-                        class="px-2 py-0.5 rounded bg-[var(--color-background)] border border-[var(--color-border)] font-mono-code text-[11px] text-[var(--color-foreground)]"
+                        :class="{
+                          'bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)] border-[var(--color-accent-border)]': node.status === 'connected',
+                          'bg-[var(--color-destructive-subtle)] text-[var(--color-destructive-text)] border-[var(--color-destructive-border)]': node.status === 'error',
+                          'bg-[var(--color-card-subtle)] text-[var(--color-muted-foreground)] border-[var(--color-border-strong)]': node.status === 'stopped',
+                        }"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap"
                       >
-                        {{ rule }}
+                        <span
+                          :class="node.status === 'connected' ? 'status-dot-live' : node.status === 'error' ? 'bg-[var(--color-destructive)]' : 'bg-[var(--color-subtle-foreground)]'"
+                          class="w-1.5 h-1.5 rounded-full shrink-0"
+                        ></span>
+                        <span>{{ statusText(node.status) }}</span>
                       </span>
-                      <span v-if="parseRulesList(node.route_rules_json).length === 0" class="text-[var(--color-muted-foreground)]">
-                        未配置
+                    </td>
+                    <td class="px-4 py-3.5 align-top">
+                      <div class="flex flex-wrap gap-1.5 max-w-xs">
+                        <span
+                          v-for="rule in parseRulesList(node.route_rules_json)"
+                          :key="rule"
+                          class="px-2 py-0.5 rounded-md bg-[var(--color-card-subtle)] border border-[var(--color-border)] font-mono-code text-[11px] text-[var(--color-foreground)] whitespace-nowrap"
+                        >
+                          {{ rule }}
+                        </span>
+                        <span v-if="parseRulesList(node.route_rules_json).length === 0" class="text-[var(--color-subtle-foreground)]">
+                          未配置
+                        </span>
+                      </div>
+                    </td>
+                    <td class="px-4 py-3.5 align-top font-mono-code whitespace-nowrap">
+                      <button
+                        v-if="node.internal_proxy_addr"
+                        @click="copyText(node.internal_proxy_addr, '已复制内部出口地址')"
+                        title="点击复制内部出口地址"
+                        class="text-[var(--color-muted-foreground)] hover:text-[var(--color-primary-text)] cursor-pointer transition-colors"
+                      >
+                        {{ node.internal_proxy_addr }}
+                      </button>
+                      <span v-else class="text-[var(--color-subtle-foreground)]">等待上报</span>
+                    </td>
+                    <td class="px-4 py-3.5 align-top text-right whitespace-nowrap space-x-1.5">
+                      <button
+                        @click="toggleVPN(node)"
+                        :class="node.status === 'connected' ? 'btn-ghost' : 'btn-primary'"
+                        class="px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+                      >
+                        {{ node.status === 'connected' ? '停止' : '启动' }}
+                      </button>
+                      <button
+                        v-if="node.runtime_mode === 'docker'"
+                        @click="openLogs(node)"
+                        class="btn-ghost px-2.5 py-1.5 text-xs cursor-pointer"
+                      >
+                        日志
+                      </button>
+                      <button @click="removeVPN(node)" class="btn-danger-subtle px-2.5 py-1.5 text-xs cursor-pointer">
+                        删除
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- 视图 2：成员与权限 -->
+          <section v-if="activeTab === 'users'" class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="relative w-full max-w-xs">
+                <svg class="w-3.5 h-3.5 text-[var(--color-muted-foreground)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path stroke-linecap="round" d="M21 21l-4.35-4.35" />
+                </svg>
+                <input
+                  v-model="userSearch"
+                  type="search"
+                  aria-label="搜索成员账号"
+                  placeholder="搜索用户名或姓名..."
+                  class="field-control w-full pl-9 pr-3 py-2 text-xs"
+                />
+              </div>
+              <button @click="showCreateUser = true" class="btn-accent px-4 py-2 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>新增成员</span>
+              </button>
+            </div>
+
+            <div class="surface-panel overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--color-card-subtle)] border-b border-[var(--color-border)] text-xs text-[var(--color-muted-foreground)]">
+                  <tr>
+                    <th class="px-4 py-3 font-medium">成员</th>
+                    <th class="px-4 py-3 font-medium">角色</th>
+                    <th class="px-4 py-3 font-medium">状态</th>
+                    <th class="px-4 py-3 font-medium">已分配 VPN 环境</th>
+                    <th class="px-4 py-3 font-medium text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--color-border)] text-xs">
+                  <tr v-for="u in filteredUsers" :key="u.id" class="row-hover">
+                    <td class="px-4 py-3.5">
+                      <div class="flex items-center gap-3">
+                        <div class="w-8 h-8 rounded-lg bg-[var(--color-primary-subtle)] border border-[var(--color-primary-border)] text-[var(--color-primary-text)] flex items-center justify-center font-semibold text-xs shrink-0">
+                          {{ userInitial(u) }}
+                        </div>
+                        <div class="min-w-0">
+                          <div class="font-medium text-sm text-[var(--color-foreground)]">{{ u.display_name || u.username }}</div>
+                          <div class="font-mono-code text-[11px] text-[var(--color-muted-foreground)]">{{ u.username }}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="px-4 py-3.5 whitespace-nowrap">
+                      <span
+                        :class="u.role === 'admin' ? 'bg-[var(--color-primary-subtle)] text-[var(--color-primary-text)] border-[var(--color-primary-border)]' : 'bg-[var(--color-card-subtle)] text-[var(--color-muted-foreground)] border-[var(--color-border-strong)]'"
+                        class="inline-block px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap"
+                      >
+                        {{ u.role === 'admin' ? '管理员' : '普通成员' }}
                       </span>
-                    </div>
-                  </td>
-                  <td class="px-4 py-3.5 align-top font-mono-code text-[var(--color-muted-foreground)]">
-                    {{ node.internal_proxy_addr || '等待上报' }}
-                  </td>
-                  <td class="px-4 py-3.5 align-top text-right whitespace-nowrap space-x-1.5">
-                    <button
-                      @click="toggleVPN(node)"
-                      :class="node.status === 'connected' ? 'btn-ghost' : 'btn-primary'"
-                      class="px-2.5 py-1.5 text-xs cursor-pointer"
-                    >
-                      {{ node.status === 'connected' ? '停止' : '启动' }}
-                    </button>
-                    <button
-                      v-if="node.runtime_mode === 'docker'"
-                      @click="openLogs(node)"
-                      class="btn-ghost px-2.5 py-1.5 text-xs cursor-pointer"
-                    >
-                      日志
-                    </button>
-                    <button @click="removeVPN(node)" class="btn-danger-subtle px-2.5 py-1.5 text-xs cursor-pointer">
-                      删除
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+                    </td>
+                    <td class="px-4 py-3.5 whitespace-nowrap">
+                      <span
+                        :class="
+                          u.status === 'active'
+                            ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)] border-[var(--color-accent-border)]'
+                            : 'bg-[var(--color-destructive-subtle)] text-[var(--color-destructive-text)] border-[var(--color-destructive-border)]'
+                        "
+                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap"
+                      >
+                        <span :class="u.status === 'active' ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-destructive)]'" class="w-1.5 h-1.5 rounded-full"></span>
+                        <span>{{ u.status === 'active' ? '正常' : '已禁用' }}</span>
+                      </span>
+                    </td>
+                    <td class="px-4 py-3.5 font-mono-code text-[var(--color-foreground)] whitespace-nowrap">
+                      {{ u.role === 'admin' ? '全部环境' : `${u.vpn_node_ids?.length || 0} 个` }}
+                    </td>
+                    <td class="px-4 py-3.5 text-right whitespace-nowrap space-x-1.5">
+                      <button
+                        v-if="u.role !== 'admin'"
+                        @click="openPermModal(u)"
+                        class="btn-primary px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+                      >
+                        分配 VPN
+                      </button>
+                      <button
+                        v-if="u.id !== currentUser?.id"
+                        @click="toggleUserStatus(u)"
+                        class="btn-ghost px-2.5 py-1.5 text-xs cursor-pointer"
+                      >
+                        {{ u.status === 'active' ? '禁用' : '启用' }}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
 
-        <!-- 视图 2：成员与权限 -->
-        <section v-if="activeTab === 'users'" class="space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <input
-              v-model="userSearch"
-              type="search"
-              aria-label="搜索成员账号"
-              placeholder="搜索用户名或姓名..."
-              class="field-control w-full max-w-xs px-3 py-2 text-xs"
-            />
-            <button @click="showCreateUser = true" class="btn-accent px-4 py-2 text-xs font-semibold cursor-pointer">
-              新增成员
-            </button>
-          </div>
+          <!-- 视图 3：审计日志 -->
+          <section v-if="activeTab === 'audits'" class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="seg-track flex items-center gap-0.5 text-xs">
+                <button
+                  @click="auditEventFilter = 'all'"
+                  :class="auditEventFilter === 'all' ? 'seg-item-active' : 'seg-item'"
+                  class="px-3 py-1 text-xs whitespace-nowrap cursor-pointer"
+                >
+                  全部事件
+                </button>
+                <button
+                  @click="auditEventFilter = 'dial'"
+                  :class="auditEventFilter === 'dial' ? 'seg-item-active' : 'seg-item'"
+                  class="px-3 py-1 text-xs whitespace-nowrap cursor-pointer"
+                >
+                  代理转发
+                </button>
+                <button
+                  @click="auditEventFilter = 'login'"
+                  :class="auditEventFilter === 'login' ? 'seg-item-active' : 'seg-item'"
+                  class="px-3 py-1 text-xs whitespace-nowrap cursor-pointer"
+                >
+                  账号登录
+                </button>
+                <button
+                  @click="auditEventFilter = 'admin_change'"
+                  :class="auditEventFilter === 'admin_change' ? 'seg-item-active' : 'seg-item'"
+                  class="px-3 py-1 text-xs whitespace-nowrap cursor-pointer"
+                >
+                  权限变更
+                </button>
+              </div>
+              <span class="text-xs text-[var(--color-muted-foreground)] font-mono-code">最近 200 条记录</span>
+            </div>
 
-          <div class="surface-panel overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-              <thead class="bg-[var(--color-muted)] border-b border-[var(--color-border)] text-xs text-[var(--color-muted-foreground)]">
-                <tr>
-                  <th class="px-4 py-3 font-medium">成员</th>
-                  <th class="px-4 py-3 font-medium">角色</th>
-                  <th class="px-4 py-3 font-medium">状态</th>
-                  <th class="px-4 py-3 font-medium">已分配 VPN 环境</th>
-                  <th class="px-4 py-3 font-medium text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-[var(--color-border)] text-xs">
-                <tr v-for="u in filteredUsers" :key="u.id" class="row-hover">
-                  <td class="px-4 py-3.5">
-                    <div class="font-medium text-sm text-[var(--color-foreground)]">{{ u.display_name || u.username }}</div>
-                    <div class="font-mono-code text-[11px] text-[var(--color-muted-foreground)]">{{ u.username }}</div>
-                  </td>
-                  <td class="px-4 py-3.5 text-[var(--color-foreground)]">{{ u.role === 'admin' ? '管理员' : '普通成员' }}</td>
-                  <td class="px-4 py-3.5">
-                    <span
-                      :class="
-                        u.status === 'active'
-                          ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)] border-[var(--color-accent-border)]'
-                          : 'bg-[var(--color-destructive-subtle)] text-[var(--color-destructive-text)] border-[var(--color-destructive-border)]'
-                      "
-                      class="inline-block px-2 py-0.5 rounded border text-[11px] font-medium"
-                    >
-                      {{ u.status === 'active' ? '正常' : '已禁用' }}
-                    </span>
-                  </td>
-                  <td class="px-4 py-3.5 font-mono-code text-[var(--color-foreground)]">
-                    {{ u.role === 'admin' ? '全部环境' : `${u.vpn_node_ids?.length || 0} 个` }}
-                  </td>
-                  <td class="px-4 py-3.5 text-right whitespace-nowrap space-x-1.5">
-                    <button
-                      v-if="u.role !== 'admin'"
-                      @click="openPermModal(u)"
-                      class="btn-primary px-2.5 py-1.5 text-xs cursor-pointer"
-                    >
-                      分配 VPN
-                    </button>
-                    <button
-                      v-if="u.id !== currentUser?.id"
-                      @click="toggleUserStatus(u)"
-                      class="btn-ghost px-2.5 py-1.5 text-xs cursor-pointer"
-                    >
-                      {{ u.status === 'active' ? '禁用' : '启用' }}
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+            <div class="surface-panel overflow-x-auto">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead class="bg-[var(--color-card-subtle)] border-b border-[var(--color-border)] text-xs text-[var(--color-muted-foreground)]">
+                  <tr>
+                    <th class="px-4 py-3 font-medium">时间</th>
+                    <th class="px-4 py-3 font-medium">用户</th>
+                    <th class="px-4 py-3 font-medium">事件</th>
+                    <th class="px-4 py-3 font-medium">VPN 环境</th>
+                    <th class="px-4 py-3 font-medium">目标地址</th>
+                    <th class="px-4 py-3 font-medium">上行 / 下行</th>
+                    <th class="px-4 py-3 font-medium">来源 IP</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--color-border)] text-[var(--color-foreground)]">
+                  <tr v-if="filteredAudits.length === 0">
+                    <td colspan="7" class="px-4 py-12 text-center text-[var(--color-muted-foreground)]">
+                      暂无符合条件的审计日志
+                    </td>
+                  </tr>
+                  <tr v-for="a in filteredAudits" :key="a.id" class="row-hover">
+                    <td class="px-4 py-2.5 whitespace-nowrap font-mono-code text-[var(--color-muted-foreground)]">
+                      {{ new Date(a.created_at).toLocaleString() }}
+                    </td>
+                    <td class="px-4 py-2.5 font-medium text-[var(--color-foreground)] whitespace-nowrap">{{ a.username }}</td>
+                    <td class="px-4 py-2.5 whitespace-nowrap">
+                      <span :class="auditBadgeClass(a.event_type)" class="inline-block px-2 py-0.5 rounded-md border font-mono-code text-[11px] font-medium whitespace-nowrap">
+                        {{ a.event_type }}
+                      </span>
+                    </td>
+                    <td class="px-4 py-2.5 whitespace-nowrap">{{ a.vpn_name || '-' }}</td>
+                    <td class="px-4 py-2.5 font-mono-code whitespace-nowrap">{{ a.target_addr || '-' }}</td>
+                    <td class="px-4 py-2.5 font-mono-code whitespace-nowrap">{{ formatBytes(a.bytes_up) }} / {{ formatBytes(a.bytes_down) }}</td>
+                    <td class="px-4 py-2.5 font-mono-code text-[var(--color-muted-foreground)] whitespace-nowrap">{{ a.client_ip }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
 
-        <!-- 视图 3：审计日志 -->
-        <section v-if="activeTab === 'audits'" class="space-y-4">
-          <div class="flex items-center justify-between gap-3">
-            <select v-model="auditEventFilter" aria-label="筛选审计事件类型" class="field-control px-3 py-2 text-xs cursor-pointer">
-              <option value="all">全部事件</option>
-              <option value="dial">代理转发 (dial)</option>
-              <option value="login">账号登录 (login)</option>
-              <option value="admin_change">权限变更 (admin_change)</option>
-            </select>
-            <span class="text-xs text-[var(--color-muted-foreground)]">最近 200 条记录</span>
+    <!-- 弹窗：新增 VPN 环境 -->
+    <div v-if="showCreateVPN" @click.self="showCreateVPN = false" class="fixed inset-0 bg-[var(--color-overlay)] backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div role="dialog" aria-modal="true" aria-labelledby="dlg-vpn-title" class="w-full max-w-xl surface-dialog p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-[var(--color-border)]">
+          <div>
+            <h2 id="dlg-vpn-title" class="text-base font-semibold text-[var(--color-foreground)]">新增 VPN 环境</h2>
+            <p class="text-xs text-[var(--color-muted-foreground)] mt-0.5">敏感配置入库前将自动使用 AES-256-GCM 加密</p>
           </div>
-
-          <div class="surface-panel overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
-              <thead class="bg-[var(--color-muted)] border-b border-[var(--color-border)] text-[var(--color-muted-foreground)]">
-                <tr>
-                  <th class="px-4 py-3 font-medium">时间</th>
-                  <th class="px-4 py-3 font-medium">用户</th>
-                  <th class="px-4 py-3 font-medium">事件</th>
-                  <th class="px-4 py-3 font-medium">VPN 环境</th>
-                  <th class="px-4 py-3 font-medium">目标地址</th>
-                  <th class="px-4 py-3 font-medium">上行 / 下行</th>
-                  <th class="px-4 py-3 font-medium">来源 IP</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-[var(--color-border)] text-[var(--color-foreground)]">
-                <tr v-for="a in filteredAudits" :key="a.id" class="row-hover">
-                  <td class="px-4 py-2.5 whitespace-nowrap font-mono-code text-[var(--color-muted-foreground)]">
-                    {{ new Date(a.created_at).toLocaleString() }}
-                  </td>
-                  <td class="px-4 py-2.5 font-medium text-[var(--color-foreground)]">{{ a.username }}</td>
-                  <td class="px-4 py-2.5 font-mono-code">{{ a.event_type }}</td>
-                  <td class="px-4 py-2.5">{{ a.vpn_name || '-' }}</td>
-                  <td class="px-4 py-2.5 font-mono-code">{{ a.target_addr || '-' }}</td>
-                  <td class="px-4 py-2.5 font-mono-code">{{ formatBytes(a.bytes_up) }} / {{ formatBytes(a.bytes_down) }}</td>
-                  <td class="px-4 py-2.5 font-mono-code text-[var(--color-muted-foreground)]">{{ a.client_ip }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-    </main>
-
-    <!-- 弹窗：新增 VPN 环境（无嵌套卡片，细分割线分组） -->
-    <div v-if="showCreateVPN" class="fixed inset-0 bg-[var(--color-overlay)] flex items-center justify-center p-4 z-50">
-      <div role="dialog" aria-modal="true" aria-labelledby="dlg-vpn-title" class="w-full max-w-xl surface-panel p-6 space-y-5 max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between pb-3 border-b border-[var(--color-border)]">
-          <h2 id="dlg-vpn-title" class="text-base font-semibold text-[var(--color-foreground)]">新增 VPN 环境</h2>
-          <button @click="showCreateVPN = false" aria-label="关闭弹窗" class="btn-ghost px-2.5 py-1 text-xs cursor-pointer">
-            关闭
+          <button @click="showCreateVPN = false" aria-label="关闭弹窗" class="btn-ghost p-1.5 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
           </button>
         </div>
 
@@ -870,7 +1321,6 @@ onMounted(async () => {
           </div>
         </div>
 
-        <!-- 凭据与配置区（使用边框分隔而非卡片套卡片） -->
         <div class="pt-4 border-t border-[var(--color-border)] space-y-3.5 text-xs">
           <template v-if="usesFileConfig">
             <div class="flex items-center justify-between">
@@ -891,7 +1341,7 @@ onMounted(async () => {
           </template>
 
           <template v-else>
-            <p v-if="vpnForm.runtime_mode === 'external'" class="text-[var(--color-warning-text)] leading-relaxed">
+            <p v-if="vpnForm.runtime_mode === 'external'" class="px-3 py-2 rounded-lg bg-[var(--color-warning-subtle)] border border-[var(--color-warning-border)] text-[var(--color-warning-text)] leading-relaxed">
               aTrust / SecoClient 需在公司虚拟机中登录官方客户端并运行 vpn-agent；下方填写的接入链接与账号密码将加密托管。
             </p>
             <div>
@@ -924,7 +1374,6 @@ onMounted(async () => {
           </template>
         </div>
 
-        <!-- 路由分流规则区 -->
         <div class="pt-4 border-t border-[var(--color-border)] grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
           <div>
             <label class="block text-[var(--color-muted-foreground)] mb-1.5">接管内网网段 CIDR（逗号或换行分隔）</label>
@@ -944,11 +1393,18 @@ onMounted(async () => {
     </div>
 
     <!-- 弹窗：新增成员 -->
-    <div v-if="showCreateUser" class="fixed inset-0 bg-[var(--color-overlay)] flex items-center justify-center p-4 z-50">
-      <div role="dialog" aria-modal="true" aria-labelledby="dlg-user-title" class="w-full max-w-md surface-panel p-6 space-y-4">
-        <div class="flex items-center justify-between pb-3 border-b border-[var(--color-border)]">
-          <h2 id="dlg-user-title" class="text-base font-semibold text-[var(--color-foreground)]">新增成员账号</h2>
-          <button @click="showCreateUser = false" aria-label="关闭弹窗" class="btn-ghost px-2.5 py-1 text-xs cursor-pointer">关闭</button>
+    <div v-if="showCreateUser" @click.self="showCreateUser = false" class="fixed inset-0 bg-[var(--color-overlay)] backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div role="dialog" aria-modal="true" aria-labelledby="dlg-user-title" class="w-full max-w-md surface-dialog p-6 space-y-4">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-[var(--color-border)]">
+          <div>
+            <h2 id="dlg-user-title" class="text-base font-semibold text-[var(--color-foreground)]">新增成员账号</h2>
+            <p class="text-xs text-[var(--color-muted-foreground)] mt-0.5">创建后可在列表点击「分配 VPN」授权项目环境</p>
+          </div>
+          <button @click="showCreateUser = false" aria-label="关闭弹窗" class="btn-ghost p-1.5 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
         </div>
         <div class="space-y-3 text-xs">
           <div>
@@ -979,15 +1435,22 @@ onMounted(async () => {
     </div>
 
     <!-- 弹窗：分配 VPN 权限 -->
-    <div v-if="permModalUser" class="fixed inset-0 bg-[var(--color-overlay)] flex items-center justify-center p-4 z-50">
-      <div role="dialog" aria-modal="true" aria-labelledby="dlg-perm-title" class="w-full max-w-md surface-panel p-6 space-y-4">
-        <div class="pb-3 border-b border-[var(--color-border)]">
-          <h2 id="dlg-perm-title" class="text-base font-semibold text-[var(--color-foreground)]">
-            分配权限：{{ permModalUser.display_name || permModalUser.username }}
-          </h2>
-          <p class="text-xs text-[var(--color-muted-foreground)] mt-1">取消勾选后网关将立即断开该成员的活跃隧道</p>
+    <div v-if="permModalUser" @click.self="permModalUser = null" class="fixed inset-0 bg-[var(--color-overlay)] backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div role="dialog" aria-modal="true" aria-labelledby="dlg-perm-title" class="w-full max-w-md surface-dialog p-6 space-y-4">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-[var(--color-border)]">
+          <div>
+            <h2 id="dlg-perm-title" class="text-base font-semibold text-[var(--color-foreground)]">
+              分配权限：{{ permModalUser.display_name || permModalUser.username }}
+            </h2>
+            <p class="text-xs text-[var(--color-muted-foreground)] mt-0.5">取消勾选后网关将立即断开该成员的活跃隧道</p>
+          </div>
+          <button @click="permModalUser = null" aria-label="关闭弹窗" class="btn-ghost p-1.5 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
         </div>
-        <div class="divide-y divide-[var(--color-border)] max-h-72 overflow-y-auto border border-[var(--color-border)] rounded-lg">
+        <div class="divide-y divide-[var(--color-border)] max-h-72 overflow-y-auto border border-[var(--color-border)] rounded-xl">
           <label
             v-for="node in vpns"
             :key="node.id"
@@ -1000,7 +1463,7 @@ onMounted(async () => {
                 <span class="block text-[11px] text-[var(--color-muted-foreground)]">{{ driverLabel(node.driver_type) }}</span>
               </span>
             </span>
-            <span class="text-[11px] text-[var(--color-muted-foreground)] shrink-0">{{ statusText(node.status) }}</span>
+            <span class="text-[11px] text-[var(--color-muted-foreground)] shrink-0 whitespace-nowrap">{{ statusText(node.status) }}</span>
           </label>
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-[var(--color-border)]">
@@ -1011,13 +1474,22 @@ onMounted(async () => {
     </div>
 
     <!-- 弹窗：容器日志 -->
-    <div v-if="showLogModal" class="fixed inset-0 bg-[var(--color-overlay)] flex items-center justify-center p-4 z-50">
-      <div role="dialog" aria-modal="true" class="w-full max-w-3xl surface-panel p-6 space-y-3">
-        <div class="flex justify-between items-center pb-3 border-b border-[var(--color-border)]">
-          <h2 class="text-base font-semibold text-[var(--color-foreground)]">{{ logModalTitle }}</h2>
-          <button @click="showLogModal = false" class="btn-ghost px-2.5 py-1 text-xs cursor-pointer">关闭</button>
+    <div v-if="showLogModal" @click.self="showLogModal = false" class="fixed inset-0 bg-[var(--color-overlay)] backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div role="dialog" aria-modal="true" class="w-full max-w-3xl surface-dialog p-6 space-y-3">
+        <div class="flex justify-between items-center pb-3 border-b border-[var(--color-border)] gap-3">
+          <h2 class="text-base font-semibold text-[var(--color-foreground)] truncate">{{ logModalTitle }}</h2>
+          <div class="flex items-center gap-2 shrink-0">
+            <button @click="copyLogContent" class="btn-primary px-3 py-1.5 text-xs font-medium cursor-pointer">
+              {{ logCopied ? '已复制' : '复制日志' }}
+            </button>
+            <button @click="showLogModal = false" aria-label="关闭日志弹窗" class="btn-ghost p-1.5 cursor-pointer">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
         </div>
-        <pre class="p-4 rounded-lg bg-[var(--color-background)] border border-[var(--color-border)] text-xs text-[var(--color-foreground)] font-mono-code max-h-[65vh] overflow-auto whitespace-pre-wrap leading-relaxed">{{ logModalContent }}</pre>
+        <pre class="p-4 rounded-xl bg-[var(--color-card-subtle)] border border-[var(--color-border)] text-xs text-[var(--color-foreground)] font-mono-code max-h-[65vh] overflow-auto whitespace-pre-wrap leading-relaxed">{{ logModalContent }}</pre>
       </div>
     </div>
   </div>

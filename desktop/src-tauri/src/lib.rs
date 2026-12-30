@@ -152,6 +152,55 @@ fn tunnel_status(state: State<'_, TunnelState>) -> bool {
     false
 }
 
+#[tauri::command]
+fn install_clash_verge_script(script: String) -> Result<String, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    #[cfg(target_os = "macos")]
+    if let Ok(home) = std::env::var("HOME") {
+        let base = PathBuf::from(home).join("Library/Application Support");
+        candidates.push(base.join("io.github.clash-verge-rev.clash-verge-rev"));
+        candidates.push(base.join("clash-verge"));
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let base = PathBuf::from(appdata);
+        candidates.push(base.join("io.github.clash-verge-rev.clash-verge-rev"));
+        candidates.push(base.join("clash-verge"));
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Ok(home) = std::env::var("HOME") {
+        let base = PathBuf::from(home);
+        candidates.push(base.join(".local/share/io.github.clash-verge-rev.clash-verge-rev"));
+        candidates.push(base.join(".config/clash-verge"));
+    }
+
+    let target_dir = candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| {
+            "未检测到本机 Clash Verge 配置目录，请改用「一键导入 Clash」或手动粘贴扩展脚本"
+                .to_string()
+        })?;
+
+    let profiles_dir = target_dir.join("profiles");
+    fs::create_dir_all(&profiles_dir)
+        .map_err(|e| format!("创建 Clash Verge profiles 目录失败: {e}"))?;
+
+    let script_path = profiles_dir.join("Script.js");
+    if script_path.exists() {
+        let backup_path = profiles_dir.join("Script.js.bak");
+        let _ = fs::copy(&script_path, &backup_path);
+    }
+
+    fs::write(&script_path, script)
+        .map_err(|e| format!("写入 Clash Verge 全局扩展脚本失败: {e}"))?;
+
+    Ok(script_path.to_string_lossy().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -162,7 +211,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start_tunnel,
             stop_tunnel,
-            tunnel_status
+            tunnel_status,
+            install_clash_verge_script
         ])
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败");

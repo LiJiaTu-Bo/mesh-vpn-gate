@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VPN-MANAGE",
+  "productName": "MeshGate",
   "version": "0.1.0",
   "identifier": "com.vpnmanage.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "VPN-MANAGE",
+        "title": "MeshGate",
         "width": 1060,
         "height": 700,
         "minWidth": 900,

@@ -18,6 +18,7 @@ func (s *Server) BuildRouter() *gin.Engine {
 	{
 		v1.POST("/auth/login", s.HandleLogin)
 		v1.POST("/agent/heartbeat", s.HandleAgentHeartbeat)
+		v1.GET("/sub/clash", s.HandleClashSubscription)
 
 		authed := v1.Group("")
 		authed.Use(AuthMiddleware(s.cfg.JWTSecret, s.db))

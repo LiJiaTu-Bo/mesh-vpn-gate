@@ -1,4 +1,4 @@
-# VPN-MANAGE 多项目 VPN 统一管控平台（`mesh-vpn-gate`）
+# MeshGate 多项目 VPN 统一管控平台（`mesh-vpn-gate`）
 
 将不同项目所需的各类 VPN（OpenVPN、WireGuard、Cisco AnyConnect / OpenConnect、FortiClient、深信服 EasyConnect / aTrust 等）集中在公司服务器的 Docker 容器或外置虚拟机中统一运行，通过单端口鉴权转发网关与轻量化桌面端（Windows / macOS），解决多项目 VPN 冲突、权限难收回、终端环境部署繁琐的问题，实现「一次登录、按权限分发、多项目并发分流」。
 
