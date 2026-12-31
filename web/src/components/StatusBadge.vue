@@ -3,8 +3,9 @@ const props = withDefaults(
   defineProps<{
     variant?: 'success' | 'danger' | 'warning' | 'neutral' | 'info'
     label: string
+    live?: boolean
   }>(),
-  { variant: 'neutral' }
+  { variant: 'neutral', live: false }
 )
 
 const toneMap: Record<string, string> = {
@@ -27,9 +28,12 @@ const dotMap: Record<string, string> = {
 <template>
   <span
     :class="toneMap[props.variant]"
-    class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap"
+    class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap"
   >
-    <span :class="dotMap[props.variant]" class="w-1.5 h-1.5 rounded-full shrink-0"></span>
+    <span
+      :class="props.live && props.variant === 'success' ? 'status-dot-live' : dotMap[props.variant]"
+      class="w-1.5 h-1.5 rounded-full shrink-0"
+    ></span>
     <span>{{ label }}</span>
   </span>
 </template>

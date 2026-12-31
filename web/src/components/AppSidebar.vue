@@ -10,6 +10,8 @@ defineProps<{
   vpnCount: number
   userCount: number
   auditCount: number
+  onlineCount?: number
+  healthStatus?: 'checking' | 'ok' | 'error'
 }>()
 
 const emit = defineEmits<{
@@ -34,7 +36,7 @@ function select(tab: ConsoleTab) {
 
   <aside
     :class="mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
-    class="fixed lg:sticky top-0 left-0 z-50 w-[232px] shrink-0 surface-sidebar flex flex-col justify-between p-3.5 h-screen transition-transform duration-200"
+    class="fixed lg:sticky top-0 left-0 z-50 lg:z-30 w-[232px] shrink-0 surface-sidebar flex flex-col justify-between p-3.5 h-screen transition-transform duration-200"
   >
     <div class="space-y-6">
       <div class="flex items-center justify-between px-2 pt-1">
@@ -56,11 +58,35 @@ function select(tab: ConsoleTab) {
         </button>
       </div>
 
-      <nav aria-label="主导航" class="space-y-0.5">
+      <nav aria-label="主导航" class="space-y-1">
+        <div class="px-3 pb-1 text-[10.5px] font-semibold tracking-[0.08em] text-[var(--ink-subtle)]">控制平面</div>
+
+        <button
+          @click="select('overview')"
+          :class="activeTab === 'overview' ? 'nav-item-active' : 'nav-item'"
+          class="w-full h-[36px] px-3 text-[12.5px] font-medium flex items-center justify-between cursor-pointer"
+        >
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+            <span>运行总览</span>
+          </span>
+          <span
+            v-if="typeof onlineCount === 'number' && onlineCount > 0"
+            class="font-mono-code text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--intent-success-soft)] text-[var(--intent-success-text)]"
+          >
+            {{ onlineCount }}
+          </span>
+        </button>
+
         <button
           @click="select('vpns')"
           :class="activeTab === 'vpns' ? 'nav-item-active' : 'nav-item'"
-          class="w-full px-3 py-2 text-[12.5px] font-medium flex items-center justify-between cursor-pointer"
+          class="w-full h-[36px] px-3 text-[12.5px] font-medium flex items-center justify-between cursor-pointer"
         >
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -76,7 +102,7 @@ function select(tab: ConsoleTab) {
         <button
           @click="select('users')"
           :class="activeTab === 'users' ? 'nav-item-active' : 'nav-item'"
-          class="w-full px-3 py-2 text-[12.5px] font-medium flex items-center justify-between cursor-pointer"
+          class="w-full h-[36px] px-3 text-[12.5px] font-medium flex items-center justify-between cursor-pointer"
         >
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -92,7 +118,7 @@ function select(tab: ConsoleTab) {
         <button
           @click="select('audits')"
           :class="activeTab === 'audits' ? 'nav-item-active' : 'nav-item'"
-          class="w-full px-3 py-2 text-[12.5px] font-medium flex items-center justify-between cursor-pointer"
+          class="w-full h-[36px] px-3 text-[12.5px] font-medium flex items-center justify-between cursor-pointer"
         >
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -105,19 +131,41 @@ function select(tab: ConsoleTab) {
       </nav>
     </div>
 
-    <div class="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
-      <div class="flex items-center gap-2.5 px-2">
-        <div class="w-7 h-7 rounded-md bg-[var(--intent-primary-soft)] border border-[var(--intent-primary-border)] text-[var(--intent-primary-text)] flex items-center justify-center font-semibold text-xs shrink-0">
-          {{ userInitial(user) }}
+    <div class="space-y-3">
+      <div class="px-3 py-2.5 rounded-[10px] bg-[var(--surface-panel)] border border-[var(--border-subtle)] space-y-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-primary)]">
+            <span
+              :class="healthStatus === 'error' ? 'bg-[var(--intent-danger)]' : 'status-dot-live'"
+              class="w-1.5 h-1.5 rounded-full shrink-0"
+            ></span>
+            <span class="font-mono-code">Gateway :10800</span>
+          </span>
+          <span
+            :class="
+              healthStatus === 'error'
+                ? 'bg-[var(--intent-danger-soft)] border-[var(--intent-danger-border)] text-[var(--intent-danger-text)]'
+                : 'bg-[var(--intent-success-soft)] border-[var(--intent-success-border)] text-[var(--intent-success-text)]'
+            "
+            class="px-1.5 py-0.5 rounded border text-[9.5px] font-mono-code font-semibold"
+          >
+            {{ healthStatus === 'error' ? 'DOWN' : 'LIVE' }}
+          </span>
         </div>
-        <div class="min-w-0">
-          <div class="text-xs font-medium text-[var(--ink-primary)] truncate">{{ user.display_name || user.username }}</div>
-          <div class="text-[11px] font-mono-code text-[var(--ink-subtle)] truncate">{{ user.username }}</div>
-        </div>
+        <div class="text-[10.5px] font-mono-code text-[var(--ink-subtle)]">HTTP CONNECT / SOCKS5</div>
       </div>
-      <div class="grid grid-cols-2 gap-1.5">
-        <button @click="emit('refresh')" class="btn-ghost py-1.5 text-xs cursor-pointer">刷新</button>
-        <button @click="emit('logout')" class="btn-danger py-1.5 text-xs cursor-pointer">退出</button>
+
+      <div class="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+        <div class="flex items-center gap-2.5 px-1.5">
+          <div class="w-8 h-8 rounded-lg bg-[var(--intent-primary-soft)] border border-[var(--intent-primary-border)] text-[var(--intent-primary-text)] flex items-center justify-center font-semibold text-xs shrink-0">
+            {{ userInitial(user) }}
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs font-semibold text-[var(--ink-primary)] truncate">{{ user.display_name || user.username }}</div>
+            <div class="text-[11px] font-mono-code text-[var(--ink-subtle)] truncate">{{ user.username }}</div>
+          </div>
+        </div>
+        <button @click="emit('logout')" class="w-full btn-danger py-1.5 text-xs font-medium cursor-pointer">退出登录</button>
       </div>
     </div>
   </aside>

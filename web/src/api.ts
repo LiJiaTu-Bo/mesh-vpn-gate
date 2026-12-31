@@ -42,6 +42,13 @@ export interface AuditLog {
   created_at: string
 }
 
+export interface TrafficPoint {
+  ts: string
+  label: string
+  bytes_up: number
+  bytes_down: number
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
 
 function getToken(): string {
@@ -132,5 +139,8 @@ export const api = {
   },
   listAuditLogs() {
     return request<{ items: AuditLog[] }>('/admin/audit-logs')
+  },
+  getTrafficSeries(range: '1h' | '24h' | '7d') {
+    return request<{ items: TrafficPoint[] }>(`/admin/metrics/traffic?range=${range}`)
   },
 }

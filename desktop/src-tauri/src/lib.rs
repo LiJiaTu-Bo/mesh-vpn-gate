@@ -1,12 +1,25 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{Manager, RunEvent, State};
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, RunEvent, State, WindowEvent};
 
 struct TunnelState {
     child: Mutex<Option<Child>>,
     proxy_enabled: Mutex<bool>,
+    quitting: AtomicBool,
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn config_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -207,6 +220,57 @@ pub fn run() {
         .manage(TunnelState {
             child: Mutex::new(None),
             proxy_enabled: Mutex::new(false),
+            quitting: AtomicBool::new(false),
+        })
+        .setup(|app| {
+            let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 MeshGate", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .tooltip("MeshGate")
+                .menu(&menu)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => show_main_window(app),
+                    "quit" => {
+                        let state = app.state::<TunnelState>();
+                        state.quitting.store(true, Ordering::SeqCst);
+                        cleanup_tunnel(&state);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if !cfg!(target_os = "macos") {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            show_main_window(tray.app_handle());
+                        }
+                    }
+                });
+
+            if let Ok(icon) = Image::from_bytes(include_bytes!("../icons/32x32.png")) {
+                tray_builder = tray_builder.icon(icon);
+            } else if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+
+            let _tray = tray_builder.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.app_handle().state::<TunnelState>();
+                if !state.quitting.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             start_tunnel,
@@ -217,10 +281,21 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            show_main_window(app_handle);
+        }
+        RunEvent::ExitRequested { api, .. } => {
+            let state = app_handle.state::<TunnelState>();
+            if !state.quitting.load(Ordering::SeqCst) {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
             let state = app_handle.state::<TunnelState>();
             cleanup_tunnel(&state);
         }
+        _ => {}
     });
 }

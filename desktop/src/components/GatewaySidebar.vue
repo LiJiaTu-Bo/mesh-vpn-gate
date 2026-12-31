@@ -1,17 +1,11 @@
 <script setup lang="ts">
 import BrandLogo from './BrandLogo.vue'
-import StatusBadge from './StatusBadge.vue'
-import type { AccessMethod, DesktopView, SavedGateway, SessionState, TunnelMode } from '../types'
+import type { DesktopView, SessionState } from '../types'
 
 defineProps<{
   activeView: DesktopView
   session: SessionState
-  savedGateways: SavedGateway[]
-  accessMethod: AccessMethod
-  tunnelMode: TunnelMode
-  localPort: number
   connected: boolean
-  busy: boolean
   selectedCount: number
   onlineCount: number
   vpnCount: number
@@ -19,122 +13,113 @@ defineProps<{
 
 const emit = defineEmits<{
   'update:activeView': [view: DesktopView]
-  'toggle-connect': []
-  'switch-gateway': [url: string]
-  refresh: []
+  'open-export': []
+  'open-guide': []
   logout: []
 }>()
 </script>
 
 <template>
-  <aside class="w-[244px] shrink-0 surface-sidebar p-3.5 flex flex-col justify-between gap-4 sticky top-0 h-screen">
-    <div class="space-y-4">
-      <div class="flex items-center gap-2.5 px-1.5 pt-1">
-        <BrandLogo :size="28" />
-        <div class="min-w-0">
-          <div class="font-mono-code font-semibold text-[13px] text-[var(--ink-primary)] truncate">MeshGate</div>
-          <div class="text-[10.5px] text-[var(--ink-subtle)] truncate">桌面客户端</div>
-        </div>
-      </div>
-
-      <div class="panel p-3.5 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-[var(--ink-primary)]">连接状态</span>
-          <StatusBadge
-            :variant="connected ? 'success' : accessMethod === 'clash' ? 'info' : 'neutral'"
-            :label="connected ? '已连接' : accessMethod === 'clash' ? 'Clash 共存' : '待连接'"
-            :live="connected"
-          />
-        </div>
-
-        <div class="space-y-0.5 text-[11px]">
-          <div class="font-mono-code text-[var(--ink-primary)] truncate">
-            {{ connected ? `sing-box · ${tunnelMode === 'tun' ? 'TUN' : `:${localPort}`}` : session.displayName }}
-          </div>
-          <div class="text-[var(--ink-subtle)]">
-            已选 {{ selectedCount }} / 在线 {{ onlineCount }} 个节点
-          </div>
-        </div>
-
-        <button
-          @click="emit('toggle-connect')"
-          :disabled="busy"
-          :class="connected ? 'btn-danger' : 'btn-primary'"
-          class="w-full py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
-        >
-          {{ busy ? '处理中...' : connected ? '断开内核' : '连接内核' }}
-        </button>
-      </div>
-
-      <div class="space-y-1.5">
-        <div class="flex items-center justify-between px-1.5 text-[11px] text-[var(--ink-subtle)]">
-          <span>已保存网关 ({{ savedGateways.length || 1 }})</span>
-          <div class="flex items-center gap-2">
-            <button @click="emit('refresh')" class="hover:text-[var(--ink-primary)] cursor-pointer">刷新</button>
-            <button @click="emit('logout')" class="hover:text-[var(--ink-primary)] cursor-pointer">切换</button>
-          </div>
-        </div>
-
-        <div class="space-y-1">
-          <button
-            v-for="gw in savedGateways"
-            :key="gw.url"
-            @click="emit('switch-gateway', gw.url)"
-            :class="
-              gw.url === session.serverUrl
-                ? 'bg-[var(--surface-panel)] border-[var(--intent-primary-border)]'
-                : 'border-transparent hover:bg-[var(--surface-hover)]'
-            "
-            class="w-full text-left p-2 rounded-lg border flex items-center gap-2 cursor-pointer transition-colors"
-          >
-            <span
-              v-if="gw.url === session.serverUrl"
-              :class="connected ? 'bg-[var(--intent-success)]' : 'bg-[var(--intent-primary)]'"
-              class="w-1 h-6 rounded-full shrink-0"
-            ></span>
-            <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-[var(--ink-primary)] truncate">{{ gw.name }}</div>
-              <div class="text-[10.5px] font-mono-code text-[var(--ink-subtle)] truncate">
-                {{ gw.url.replace(/^https?:\/\//, '') }}
-              </div>
-            </div>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <nav aria-label="工作台视图" class="pt-3 border-t border-[var(--border-subtle)] space-y-0.5">
+  <aside
+    aria-label="桌面端导航栏"
+    class="w-[76px] shrink-0 surface-sidebar py-4 flex flex-col items-center justify-between sticky top-0 h-screen"
+  >
+    <div class="flex flex-col items-center gap-6 w-full">
       <button
         @click="emit('update:activeView', 'overview')"
-        :class="activeView === 'overview' ? 'nav-item-active' : 'nav-item'"
-        class="w-full px-3 py-2 text-xs flex items-center justify-between cursor-pointer"
+        title="MeshGate"
+        aria-label="回到连接总览"
+        class="p-1.5 rounded-xl hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
       >
-        <span class="flex items-center gap-2">
-          <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <circle cx="6" cy="12" r="2.5" />
-            <circle cx="18" cy="6" r="2.5" />
-            <circle cx="18" cy="18" r="2.5" />
-            <path stroke-linecap="round" d="M8.3 10.8L15.7 7.2M8.3 13.2L15.7 16.8" />
-          </svg>
-          <span>环境总览</span>
-        </span>
-        <span class="font-mono-code text-[11px] text-[var(--ink-subtle)]">{{ vpnCount }}</span>
+        <BrandLogo :size="34" />
       </button>
 
-      <button
-        @click="emit('update:activeView', 'access')"
-        :class="activeView === 'access' ? 'nav-item-active' : 'nav-item'"
-        class="w-full px-3 py-2 text-xs flex items-center justify-between cursor-pointer"
-      >
-        <span class="flex items-center gap-2">
-          <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M10 13a5 5 0 007.54.54l2-2a5 5 0 00-7.07-7.07l-1.72 1.71" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M14 11a5 5 0 00-7.54-.54l-2 2a5 5 0 007.07 7.07l1.71-1.71" />
+      <nav class="flex flex-col items-center gap-2 w-full px-2.5">
+        <button
+          @click="emit('update:activeView', 'overview')"
+          title="连接总览"
+          aria-label="连接总览"
+          :class="activeView === 'overview' ? 'nav-item-active' : 'nav-item'"
+          class="relative w-11 h-11 flex items-center justify-center cursor-pointer"
+        >
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
           </svg>
-          <span>网络接入</span>
-        </span>
-        <span class="font-mono-code text-[11px] text-[var(--ink-subtle)]">{{ selectedCount }}</span>
+          <span
+            v-if="onlineCount > 0"
+            class="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--intent-success)] text-white text-[9.5px] font-mono-code font-bold flex items-center justify-center"
+          >
+            {{ onlineCount }}
+          </span>
+        </button>
+
+        <button
+          @click="emit('update:activeView', 'access')"
+          title="网络接入与节点选择"
+          aria-label="网络接入"
+          :class="activeView === 'access' ? 'nav-item-active' : 'nav-item'"
+          class="relative w-11 h-11 flex items-center justify-center cursor-pointer"
+        >
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l-3 3 3 3M16 9l3 3-3 3M13 6l-2 12" />
+          </svg>
+          <span
+            v-if="selectedCount > 0"
+            class="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--intent-primary)] text-white text-[9.5px] font-mono-code font-bold flex items-center justify-center"
+          >
+            {{ selectedCount }}
+          </span>
+        </button>
+
+        <button
+          @click="emit('open-export')"
+          title="导出 Clash 配置与脚本"
+          aria-label="配置导出"
+          class="nav-item w-11 h-11 flex items-center justify-center cursor-pointer"
+        >
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0l4-4m-4 4l-4-4M4 19h16" />
+          </svg>
+        </button>
+
+        <button
+          @click="emit('open-guide')"
+          title="接入引导"
+          aria-label="接入引导"
+          class="nav-item w-11 h-11 flex items-center justify-center cursor-pointer"
+        >
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 5a2 2 0 012-2h12v18H6a2 2 0 01-2-2V5z" />
+            <path stroke-linecap="round" d="M8 7h6M8 11h6" />
+          </svg>
+        </button>
+      </nav>
+    </div>
+
+    <div class="flex flex-col items-center gap-2.5">
+      <div class="relative" :title="`${session.displayName || session.username} · ${vpnCount} 个节点`">
+        <div class="w-9 h-9 rounded-full bg-[var(--intent-primary-soft)] border border-[var(--intent-primary-border)] text-[var(--intent-primary-text)] flex items-center justify-center font-semibold text-xs">
+          {{ (session.displayName || session.username || 'U').slice(0, 1).toUpperCase() }}
+        </div>
+        <span
+          :class="connected ? 'bg-[var(--intent-success)]' : onlineCount > 0 ? 'bg-[var(--intent-primary)]' : 'bg-[var(--ink-subtle)]'"
+          class="absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--surface-sidebar)]"
+        ></span>
+      </div>
+
+      <button
+        @click="emit('logout')"
+        title="退出登录"
+        aria-label="退出登录"
+        class="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--intent-danger-text)] hover:bg-[var(--intent-danger-soft)] transition-colors cursor-pointer"
+      >
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l5-5-5-5M15 12H4" />
+        </svg>
       </button>
-    </nav>
+    </div>
   </aside>
 </template>

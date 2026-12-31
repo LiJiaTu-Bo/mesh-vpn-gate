@@ -1,8 +1,8 @@
-export type { User, VPNNode, AuditLog, RouteRules } from '../api'
+export type { User, VPNNode, AuditLog, RouteRules, TrafficPoint } from '../api'
 
-export type ConsoleTab = 'vpns' | 'users' | 'audits'
+export type ConsoleTab = 'overview' | 'vpns' | 'users' | 'audits'
 export type VpnStatusFilter = 'all' | 'connected' | 'stopped'
-export type AuditEventFilter = 'all' | 'dial' | 'login' | 'admin_change'
+export type AuditEventFilter = 'all' | 'dial' | 'login' | 'admin_change' | 'logout'
 export type ThemeMode = 'dark' | 'light'
 
 export interface CreateVpnPayload {

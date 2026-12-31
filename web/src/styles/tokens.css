@@ -1,4 +1,4 @@
-/* MeshGate — 三层设计令牌 (Primitive → Semantic → Component) */
+/* MeshGate — 同源三层设计令牌 (Web / Desktop 保持完全一致) */
 
 :root {
   /* ── Primitive: Neutral Slate ── */
@@ -13,15 +13,15 @@
   --slate-700: #334155;
   --slate-800: #1e293b;
   --slate-900: #0f172a;
-  --slate-925: #0b1120;
-  --slate-950: #070b14;
+  --slate-925: #0d1526;
+  --slate-950: #0a0f1c;
 
   /* ── Primitive: Brand & Status Hues ── */
+  --blue-300: #93c5fd;
   --blue-500: #3b82f6;
   --blue-600: #2563eb;
   --blue-700: #1d4ed8;
   --blue-800: #1e40af;
-  --blue-300: #93c5fd;
   --sky-400: #38bdf8;
   --sky-500: #0ea5e9;
 
@@ -29,7 +29,7 @@
   --emerald-500: #10b981;
   --emerald-600: #059669;
   --emerald-700: #047857;
-  --emerald-950: #022c22;
+  --emerald-950: #052e22;
 
   --amber-300: #fcd34d;
   --amber-500: #f59e0b;
@@ -41,34 +41,130 @@
   --red-600: #dc2626;
   --red-700: #b91c1c;
 
+  --rose-300: #fda4af;
+  --rose-500: #f43f5e;
+
+  --cyan-400: #22d3ee;
+  --cyan-700: #0e7490;
+  --violet-400: #a78bfa;
+  --violet-700: #6d28d9;
+
   /* ── Primitive: Typography & Radii ── */
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --font-sans: "Inter", "IBM Plex Sans", -apple-system, BlinkMacSystemFont,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo,
+    Consolas, "Liberation Mono", monospace;
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 10px;
   --radius-xl: 12px;
+  --radius-2xl: 16px;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
-  /* ── Semantic (Default Dark: Precision Ops) ── */
-  --surface-canvas: var(--slate-950);
-  --surface-sidebar: var(--slate-925);
-  --surface-panel: #101726;
+  /* ── Semantic (Default Light: Mesh Ops 日间控制台) ── */
+  --surface-canvas: #f4f6f9;
+  --surface-sidebar: var(--slate-50);
+  --surface-panel: var(--slate-0);
+  --surface-elevated: var(--slate-0);
+  --surface-subtle: var(--slate-100);
+  --surface-hover: rgba(15, 23, 42, 0.035);
+  --surface-overlay: rgba(15, 23, 42, 0.42);
+  --surface-dot: rgba(15, 23, 42, 0.075);
+
+  /* ── Terminal / Code Preview (Always Crisp Dark Contrast) ── */
+  --surface-terminal: var(--slate-900);
+  --surface-terminal-bar: var(--slate-800);
+  --ink-terminal: var(--slate-300);
+  --ink-terminal-muted: var(--slate-400);
+  --border-terminal: rgba(148, 163, 184, 0.16);
+
+  --ink-primary: var(--slate-900);
+  --ink-secondary: var(--slate-700);
+  --ink-muted: var(--slate-600);
+  --ink-subtle: var(--slate-500);
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-default: rgba(15, 23, 42, 0.14);
+  --border-strong: rgba(15, 23, 42, 0.24);
+
+  --gradient-brand: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+  --shadow-primary-btn: 0 6px 16px -6px rgba(37, 99, 235, 0.45);
+
+  --intent-primary: var(--blue-600);
+  --intent-primary-hover: var(--blue-700);
+  --intent-primary-ink: var(--slate-0);
+  --intent-primary-soft: rgba(37, 99, 235, 0.08);
+  --intent-primary-border: rgba(37, 99, 235, 0.24);
+  --intent-primary-text: var(--blue-700);
+
+  --intent-success: var(--emerald-600);
+  --intent-success-hover: var(--emerald-700);
+  --intent-success-ink: var(--slate-0);
+  --intent-success-soft: rgba(5, 150, 105, 0.1);
+  --intent-success-border: rgba(5, 150, 105, 0.26);
+  --intent-success-text: var(--emerald-700);
+
+  --intent-warning: var(--amber-600);
+  --intent-warning-soft: rgba(217, 119, 6, 0.1);
+  --intent-warning-border: rgba(217, 119, 6, 0.28);
+  --intent-warning-text: var(--amber-800);
+
+  --intent-danger: var(--red-600);
+  --intent-danger-soft: rgba(220, 38, 38, 0.07);
+  --intent-danger-border: rgba(220, 38, 38, 0.26);
+  --intent-danger-text: var(--red-700);
+
+  --intent-info-cyan: var(--cyan-700);
+  --intent-info-cyan-soft: rgba(14, 116, 144, 0.1);
+  --intent-info-cyan-border: rgba(14, 116, 144, 0.25);
+
+  --intent-info-purple: var(--violet-700);
+  --intent-info-purple-soft: rgba(109, 40, 217, 0.1);
+  --intent-info-purple-border: rgba(109, 40, 217, 0.25);
+
+  --focus-ring: var(--blue-600);
+  --shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+  --shadow-dialog: 0 24px 64px -16px rgba(15, 23, 42, 0.22);
+  --shadow-drawer: -12px 0 40px -12px rgba(15, 23, 42, 0.14);
+
+  /* ── Component Tokens ── */
+  --btn-height-sm: 28px;
+  --btn-height-md: 34px;
+  --btn-ghost-hover: rgba(15, 23, 42, 0.06);
+  --input-bg: var(--surface-subtle);
+  --input-border: var(--border-default);
+  --table-header-bg: var(--slate-50);
+  --drawer-width: 520px;
+}
+
+:root[data-theme="dark"] {
+  --surface-canvas: #0a0f1c;
+  --surface-sidebar: #0d1526;
+  --surface-panel: #121b30;
   --surface-elevated: #151e30;
-  --surface-subtle: #0c1220;
+  --surface-subtle: #0c1426;
   --surface-hover: rgba(148, 163, 184, 0.06);
   --surface-overlay: rgba(2, 6, 23, 0.72);
-  --surface-dot: rgba(148, 163, 184, 0.1);
+  --surface-dot: rgba(148, 163, 184, 0.09);
 
-  --ink-primary: var(--slate-50);
-  --ink-secondary: var(--slate-300);
-  --ink-muted: var(--slate-400);
-  --ink-subtle: var(--slate-500);
+  --surface-terminal: #0a0f1c;
+  --surface-terminal-bar: #0d1526;
+  --ink-terminal: var(--slate-300);
+  --ink-terminal-muted: var(--slate-400);
+  --border-terminal: rgba(148, 163, 184, 0.16);
+
+  --ink-primary: #eaf0fa;
+  --ink-secondary: #cbd5e1;
+  --ink-muted: #8a98b5;
+  --ink-subtle: #5b6b88;
 
   --border-subtle: rgba(148, 163, 184, 0.1);
   --border-default: rgba(148, 163, 184, 0.18);
   --border-strong: rgba(148, 163, 184, 0.3);
+
+  --gradient-brand: linear-gradient(135deg, #3b82f6 0%, #38bdf8 100%);
+  --shadow-primary-btn: 0 8px 20px -6px rgba(59, 130, 246, 0.5);
 
   --intent-primary: var(--blue-500);
   --intent-primary-hover: var(--blue-600);
@@ -89,72 +185,24 @@
   --intent-warning-border: rgba(245, 158, 11, 0.3);
   --intent-warning-text: var(--amber-300);
 
-  --intent-danger: var(--red-500);
-  --intent-danger-soft: rgba(239, 68, 68, 0.12);
-  --intent-danger-border: rgba(239, 68, 68, 0.32);
-  --intent-danger-text: var(--red-300);
+  --intent-danger: var(--rose-500);
+  --intent-danger-soft: rgba(244, 63, 94, 0.12);
+  --intent-danger-border: rgba(244, 63, 94, 0.3);
+  --intent-danger-text: var(--rose-300);
+
+  --intent-info-cyan: var(--cyan-400);
+  --intent-info-cyan-soft: rgba(34, 211, 238, 0.12);
+  --intent-info-cyan-border: rgba(34, 211, 238, 0.3);
+
+  --intent-info-purple: var(--violet-400);
+  --intent-info-purple-soft: rgba(167, 139, 250, 0.12);
+  --intent-info-purple-border: rgba(167, 139, 250, 0.3);
 
   --focus-ring: var(--sky-400);
   --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.32);
   --shadow-dialog: 0 24px 64px -16px rgba(0, 0, 0, 0.7);
   --shadow-drawer: -12px 0 40px -12px rgba(0, 0, 0, 0.55);
-
-  /* ── Component Tokens ── */
-  --btn-height-sm: 28px;
-  --btn-height-md: 34px;
   --btn-ghost-hover: rgba(148, 163, 184, 0.12);
-  --input-bg: var(--surface-subtle);
-  --input-border: var(--border-default);
-  --table-header-bg: var(--surface-subtle);
-  --drawer-width: 520px;
-}
-
-:root[data-theme="light"] {
-  --surface-canvas: #f3f5f8;
-  --surface-sidebar: #f8fafc;
-  --surface-panel: var(--slate-0);
-  --surface-elevated: var(--slate-0);
-  --surface-subtle: var(--slate-100);
-  --surface-hover: rgba(15, 23, 42, 0.035);
-  --surface-overlay: rgba(15, 23, 42, 0.42);
-  --surface-dot: rgba(15, 23, 42, 0.075);
-
-  --ink-primary: var(--slate-900);
-  --ink-secondary: var(--slate-700);
-  --ink-muted: var(--slate-600);
-  --ink-subtle: var(--slate-500);
-
-  --border-subtle: rgba(15, 23, 42, 0.08);
-  --border-default: rgba(15, 23, 42, 0.14);
-  --border-strong: rgba(15, 23, 42, 0.24);
-
-  --intent-primary: var(--blue-700);
-  --intent-primary-hover: var(--blue-800);
-  --intent-primary-ink: var(--slate-0);
-  --intent-primary-soft: rgba(29, 78, 216, 0.08);
-  --intent-primary-border: rgba(29, 78, 216, 0.24);
-  --intent-primary-text: var(--blue-700);
-
-  --intent-success: var(--emerald-600);
-  --intent-success-hover: var(--emerald-700);
-  --intent-success-ink: var(--slate-0);
-  --intent-success-soft: rgba(5, 150, 105, 0.08);
-  --intent-success-border: rgba(5, 150, 105, 0.26);
-  --intent-success-text: var(--emerald-700);
-
-  --intent-warning: var(--amber-600);
-  --intent-warning-soft: rgba(217, 119, 6, 0.09);
-  --intent-warning-border: rgba(217, 119, 6, 0.28);
-  --intent-warning-text: var(--amber-800);
-
-  --intent-danger: var(--red-600);
-  --intent-danger-soft: rgba(220, 38, 38, 0.07);
-  --intent-danger-border: rgba(220, 38, 38, 0.26);
-  --intent-danger-text: var(--red-700);
-
-  --focus-ring: var(--blue-600);
-  --shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-dialog: 0 24px 64px -16px rgba(15, 23, 42, 0.24);
-  --shadow-drawer: -12px 0 40px -12px rgba(15, 23, 42, 0.16);
-  --btn-ghost-hover: rgba(15, 23, 42, 0.06);
+  --input-bg: #0c1426;
+  --table-header-bg: #0c1426;
 }

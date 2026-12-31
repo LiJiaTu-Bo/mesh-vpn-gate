@@ -4,7 +4,7 @@ import type { ThemeMode } from '../types'
 const STORAGE_KEY = 'vpn_manage_theme'
 
 export function useTheme() {
-  const theme = ref<ThemeMode>(localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark')
+  const theme = ref<ThemeMode>(localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light')
 
   function applyTheme(next: ThemeMode) {
     theme.value = next
@@ -13,7 +13,7 @@ export function useTheme() {
   }
 
   function toggleTheme() {
-    applyTheme(theme.value === 'dark' ? 'light' : 'dark')
+    applyTheme(theme.value === 'light' ? 'dark' : 'light')
   }
 
   function initTheme() {
